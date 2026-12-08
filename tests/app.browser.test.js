@@ -9,7 +9,7 @@ import { after, before, it } from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { PDFDocument } from 'pdf-lib';
 import { getDocument } from 'pdfjs-dist/legacy/build/pdf.mjs';
-import { createCanvas } from '@napi-rs/canvas';
+import { createCanvas, loadImage } from '@napi-rs/canvas';
 import { build, preview } from 'vite';
 import { launchChrome, runCleanupSteps, waitForCdpEvent } from '../scripts/performance/cdp.mjs';
 
@@ -118,6 +118,39 @@ const upload = async (selector, files) => {
 const clickButton = text => browser.evaluate(`
     [...document.querySelectorAll('button')].find(button => button.textContent.includes(${JSON.stringify(text)}))?.click()
 `);
+
+const pointAt = async selector => {
+    const position = await browser.evaluate(`(() => {
+        const element = document.querySelector(${JSON.stringify(selector)});
+        if (!element) return null;
+        element.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        const rect = element.getBoundingClientRect();
+        return { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
+    })()`);
+    assert.ok(position, `Expected a pointer target for ${selector}`);
+    await browser.send('Input.dispatchMouseEvent', { type: 'mouseMoved', ...position });
+    return position;
+};
+
+const clickAt = async selector => {
+    const position = await pointAt(selector);
+    for (const type of ['mousePressed', 'mouseReleased']) {
+        await browser.send('Input.dispatchMouseEvent', { type, button: 'left', clickCount: 1, ...position });
+    }
+};
+
+const assertEnlargedPreview = async (thumbnailSelector, expectedRatio) => {
+    await browser.waitForExpression(`(() => {
+        const popup = document.querySelector('dialog[open] :is(img, canvas)');
+        const thumbnail = document.querySelector(${JSON.stringify(thumbnailSelector)});
+        return popup && (popup.naturalWidth ?? popup.width) > thumbnail.naturalWidth && popup.clientWidth > thumbnail.clientWidth;
+    })()`);
+    const ratio = await browser.evaluate(`(() => {
+        const image = document.querySelector('dialog[open] :is(img, canvas)');
+        return (image.naturalWidth ?? image.width) / (image.naturalHeight ?? image.height);
+    })()`);
+    assert.ok(Math.abs(ratio - expectedRatio) < 0.01, `Expected image ratio ${expectedRatio}, saw ${ratio}`);
+};
 
 const setTextInput = value => browser.evaluate(`
     (() => {
@@ -518,14 +551,19 @@ it('saves images in live preview order as one named PDF', async () => {
     const order = () => browser.evaluate(`[...document.querySelectorAll('${list} img')].map(image => image.alt)`);
     await browser.waitForExpression(`document.querySelectorAll('${list} img').length === 3 && [...document.querySelectorAll('${list} img')].every(image => image.naturalWidth > 0)`);
     assert.deepEqual(await order(), ['가로.png', '세로.jpg', '정사각.webp']);
-    await browser.evaluate(`(() => {
-        const items = document.querySelectorAll('${list} li');
-        const dataTransfer = new DataTransfer();
-        for (const [target, type] of [[items[2], 'dragstart'], [items[0], 'dragover'], [items[0], 'drop'], [items[2], 'dragend']]) {
-            target.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer }));
-        }
-    })()`);
+    const destination = await pointAt(`${list} img[alt="가로.png"]`);
+    const source = await pointAt(`${list} img[alt="정사각.webp"]`);
+    await browser.send('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', buttons: 1, clickCount: 1, ...source });
+    for (const fraction of [0.1, 0.5, 0.95, 1]) {
+        await browser.send('Input.dispatchMouseEvent', {
+            type: 'mouseMoved', button: 'left', buttons: 1,
+            x: source.x + fraction * (destination.x - source.x),
+            y: source.y + fraction * (destination.y - source.y),
+        });
+    }
+    await browser.send('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', clickCount: 1, ...destination });
     assert.deepEqual(await order(), ['정사각.webp', '가로.png', '세로.jpg']);
+    assert.equal(await browser.evaluate("Boolean(document.querySelector('dialog[open]'))"), false);
     await browser.evaluate("document.querySelector('button[aria-label=\"세로.jpg 앞으로 이동\"]').click()");
     assert.deepEqual(await order(), ['정사각.webp', '세로.jpg', '가로.png']);
     const directory = await mkdtemp(path.join(outputDirectory, 'image-download-'));
@@ -546,6 +584,38 @@ it('saves images in live preview order as one named PDF', async () => {
             await page.render({ canvasContext: ctx, viewport }).promise;
             const pixel = ctx.getImageData(viewport.width / 2, viewport.height / 2, 1, 1).data;
             assert.ok(rgb.every((v, channel) => Math.abs(pixel[channel] - v) <= 5), `page ${i + 1}: ${pixel}`);
+        }
+    } finally {
+        await result.destroy();
+    }
+});
+
+it('decodes a real HEIC locally and preserves full-resolution colors in the PDF', async () => {
+    await navigate();
+    await clickButton('이미지 → PDF');
+    const fixture = path.join(projectRoot, 'tests', 'fixtures', 'two-colors.heic');
+    await upload('input[aria-label="PDF로 변환할 이미지"]', fixture);
+    await browser.waitForExpression("document.querySelector('ol img')?.naturalWidth > 0 || document.querySelector('[role=alert]')");
+    assert.equal(await browser.evaluate("document.querySelector('[role=alert]')?.textContent ?? ''"), '');
+    assert.equal(await browser.evaluate("document.querySelector('ol img').naturalWidth"), 320);
+    await clickAt('button[aria-label="two-colors.heic 확대"]');
+    await assertEnlargedPreview('ol img', 640 / 360);
+    assert.equal(await browser.evaluate("document.querySelector('dialog[open] canvas').width"), 640);
+    await clickAt('dialog[open] button[aria-label="닫기"]');
+    const directory = await mkdtemp(path.join(outputDirectory, 'heic-download-'));
+    await browser.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: directory });
+    await clickButton('PDF 다운로드');
+    const result = await getDocument({ data: new Uint8Array(await readFile(await waitForDownload(directory))), verbosity: 0 }).promise;
+    try {
+        assert.equal(result.numPages, 1);
+        const page = await result.getPage(1);
+        assert.deepEqual(page.view, [0, 0, 640, 360]);
+        const canvas = createCanvas(640, 360);
+        const context = canvas.getContext('2d');
+        await page.render({ canvasContext: context, viewport: page.getViewport({ scale: 1 }) }).promise;
+        for (const [x, rgb] of [[160, [240, 20, 30]], [480, [10, 80, 240]]]) {
+            const actual = context.getImageData(x, 180, 1, 1).data;
+            assert.ok(rgb.every((value, channel) => Math.abs(value - actual[channel]) < 10), `unexpected HEIC pixel ${actual}`);
         }
     } finally {
         await result.destroy();
@@ -771,6 +841,77 @@ it('scrolls to the final preview page on mobile and extracts the selected range'
         await setViewport(1280, 1000);
     }
 });
+
+it('zooms the last extraction page without adding it to the active range', async () => {
+    await setViewport(1280, 1000);
+    await openSplit();
+    const firstPage = 'button[data-page="1"]';
+    await browser.waitForExpression(`document.querySelector('${firstPage} img')?.naturalWidth > 0`);
+    await clickAt(firstPage);
+    assert.deepEqual(await ranges(), ['1']);
+
+    await setInputValue('input[aria-label="이동할 페이지"]', '100');
+    await clickButton('페이지 이동');
+    const lastPage = 'button[data-page="100"]';
+    await browser.waitForExpression(`document.querySelector('${lastPage} img')?.naturalWidth > 0`);
+    const zoomButton = 'button[aria-label="100페이지 확대 보기"]';
+    assert.ok(await browser.evaluate(`Boolean(document.querySelector('${zoomButton}'))`), 'Expected a separate zoom action on page 100');
+    await browser.evaluate('document.activeElement.blur()');
+    await pointAt('h1');
+    if (await browser.evaluate("matchMedia('(hover: hover) and (pointer: fine)').matches")) {
+        await browser.waitForExpression(`getComputedStyle(document.querySelector('${zoomButton}')).opacity === '0'`);
+    }
+    await pointAt(lastPage);
+    await browser.waitForExpression(`Number(getComputedStyle(document.querySelector('${zoomButton}')).opacity) > 0.9`);
+    await clickAt(zoomButton);
+    await assertEnlargedPreview(`${lastPage} img`, 1.5);
+    assert.deepEqual(await ranges(), ['1']);
+    for (const type of ['keyDown', 'keyUp']) {
+        await browser.send('Input.dispatchKeyEvent', { type, key: 'Escape', code: 'Escape', windowsVirtualKeyCode: 27 });
+    }
+    await browser.waitForExpression("!document.querySelector('dialog[open]')");
+    assert.ok(await browser.evaluate(`document.activeElement.matches('${zoomButton}')`));
+    await clickAt(lastPage);
+    assert.deepEqual(await ranges(), ['1, 100']);
+});
+
+for (const mode of ['merge', 'image']) {
+    it(`zooms the selected ${mode} preview from its portrait card`, async () => {
+        await setViewport(1280, 1000);
+        await navigate();
+        const filename = mode === 'merge' ? 'second.pdf' : 'red-first-frame.png';
+        const thumbnail = mode === 'merge' ? 'img[alt="Preview 1"]' : 'img[alt="red-first-frame.png"]';
+        if (mode === 'merge') {
+            await upload('input[type=file][multiple]', [pdfPath, secondPdfPath]);
+        } else {
+            await clickButton('이미지 → PDF');
+            await upload('input[aria-label="PDF로 변환할 이미지"]', path.join(projectRoot, 'tests/fixtures', filename));
+        }
+        await browser.waitForExpression(`document.querySelector('${thumbnail}')?.naturalWidth > 0`);
+        const button = `button[aria-label="${filename} 확대"]`;
+        await pointAt(thumbnail);
+        await clickAt(button);
+        await assertEnlargedPreview(thumbnail, 2);
+        if (mode === 'image') {
+            // The APNG turns blue after 10 ms and plays only once. The PDF keeps its red first frame.
+            await new Promise(resolve => setTimeout(resolve, 150));
+            const clip = await browser.evaluate(`(() => {
+                const rect = document.querySelector('dialog[open] :is(img, canvas)').getBoundingClientRect();
+                return { x: Math.floor(scrollX + rect.left + rect.width / 2), y: Math.floor(scrollY + rect.top + rect.height / 2), width: 1, height: 1, scale: 1 };
+            })()`);
+            const { data } = await browser.send('Page.captureScreenshot', { format: 'png', clip });
+            const context = createCanvas(1, 1).getContext('2d');
+            context.drawImage(await loadImage(Buffer.from(data, 'base64')), 0, 0);
+            assert.deepEqual([...context.getImageData(0, 0, 1, 1).data], [255, 0, 0, 255], 'Expected the PDF first frame in the zoom preview');
+        }
+        await clickAt('dialog[open] button[aria-label="닫기"]');
+        await browser.waitForExpression("!document.querySelector('dialog[open]')");
+        assert.ok(await browser.evaluate(`(() => {
+            const rect = document.querySelector('${thumbnail}').closest('.preview-sheet')?.getBoundingClientRect();
+            return rect && rect.height > rect.width;
+        })()`), 'Expected a portrait frame around the landscape preview');
+    });
+}
 
 it('jumps directly across a thousand pages with a bounded thumbnail list and preserves selections', async () => {
     const pdf = await PDFDocument.create();

@@ -1,11 +1,47 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowLeft, ArrowRight, Download, Images, Upload, X } from 'lucide-react';
 import OutputFilenameInput from './OutputFilenameInput';
+import PreviewDialog from './PreviewDialog';
 
 const orderButton = 'inline-flex h-10 w-10 items-center justify-center rounded-lg text-slate-600 hover:bg-amber-50 hover:text-amber-800 disabled:opacity-30';
 
+function FullImage({ item }) {
+  const canvasRef = useRef(null);
+  const [status, setStatus] = useState('loading');
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    let cancelled = false;
+    createImageBitmap(item.previewFile ?? item.file, { imageOrientation: 'from-image' }).then(bitmap => {
+      try {
+        if (cancelled) return;
+        canvas.width = bitmap.width;
+        canvas.height = bitmap.height;
+        canvas.getContext('2d').drawImage(bitmap, 0, 0);
+        setStatus('ready');
+      } finally {
+        bitmap.close();
+      }
+    }).catch(() => {
+      if (!cancelled) setStatus('error');
+    });
+    return () => {
+      cancelled = true;
+      canvas.width = canvas.height = 0;
+    };
+  }, [item]);
+
+  return (
+    <>
+      <canvas ref={canvasRef} role="img" aria-label={item.file.name} hidden={status !== 'ready'} />
+      {status === 'loading' && <p role="status">미리보기 불러오는 중…</p>}
+      {status === 'error' && <p role="alert">확대 미리보기를 불러오지 못했습니다.</p>}
+    </>
+  );
+}
+
 export default function ImagePdfWorkspace() {
   const [items, setItems] = useState([]);
+  const [zoomItem, setZoomItem] = useState(null);
   const [name, setName] = useState('');
   const [status, setStatus] = useState('');
   const [errors, setErrors] = useState([]);
@@ -123,7 +159,7 @@ export default function ImagePdfWorkspace() {
           }}
         >
           <input
-            type="file" multiple accept="image/jpeg,image/png,image/webp,.jpg,.jpeg,.png,.webp"
+            type="file" multiple accept="image/jpeg,image/png,image/webp,image/heic,image/heif,.jpg,.jpeg,.png,.webp,.heic,.heif"
             aria-label="PDF로 변환할 이미지" disabled={exporting}
             className="absolute inset-0 w-full h-full opacity-0 cursor-pointer"
             onChange={event => {
@@ -134,7 +170,7 @@ export default function ImagePdfWorkspace() {
           />
           <Upload aria-hidden="true" className="mx-auto h-12 w-12 text-slate-400 mb-2" />
           <p className="font-bold text-slate-700">이미지 선택 또는 드래그</p>
-          <p className="mt-1 text-sm text-slate-500">JPEG · PNG · WebP</p>
+          <p className="mt-1 text-sm text-slate-500">JPEG · PNG · WebP · HEIC · HEIF</p>
         </div>
 
         {items.length > 0 && (
@@ -175,10 +211,10 @@ export default function ImagePdfWorkspace() {
           </div>
         ) : (
           <>
-            <p className="mt-2 mb-4 text-sm text-slate-600">썸네일을 드래그하거나 화살표를 눌러 페이지 순서를 바꾸세요.</p>
+            <p className="mt-2 mb-4 text-sm text-slate-600">이미지를 누르면 크게 볼 수 있습니다. 드래그하거나 화살표를 눌러 순서를 바꾸세요.</p>
             <ol
               aria-label="이미지 순서" tabIndex={0}
-              className="grid max-h-[65vh] grid-cols-1 gap-3 overflow-y-auto overscroll-contain rounded-xl p-1 custom-scrollbar min-[440px]:grid-cols-2 focus-visible:outline-2 focus-visible:outline-amber-700"
+              className="grid max-h-[65dvh] grid-cols-[repeat(auto-fill,minmax(min(9rem,100%),1fr))] gap-3 overflow-y-auto overscroll-contain rounded-xl p-1 custom-scrollbar focus-visible:outline-2 focus-visible:outline-amber-700"
             >
               {items.map((item, index) => (
                 <li
@@ -203,10 +239,11 @@ export default function ImagePdfWorkspace() {
                   }}
                   onDragEnd={() => { dragId.current = null; setDropTarget(null); }}
                 >
-                  <div className="relative rounded-lg border border-slate-200 bg-white">
-                    <img src={item.thumbnail} alt={item.file.name} draggable={false} className="h-32 w-full object-contain" />
+                  <button type="button" aria-label={`${item.file.name} 확대`} aria-haspopup="dialog"
+                    onClick={() => setZoomItem(item)} className="preview-sheet rounded-lg border border-slate-200 bg-white focus-visible:outline-amber-700">
+                    <img src={item.thumbnail} alt={item.file.name} draggable={false} />
                     <span className="absolute top-1 left-1 rounded-full bg-amber-700 px-2 py-0.5 text-xs font-bold text-white">{index + 1}</span>
-                  </div>
+                  </button>
                   <p className="mt-2 truncate px-1 text-sm font-medium text-slate-700" title={item.file.name}>{item.file.name}</p>
                   <div className="flex items-center">
                     <button type="button" aria-label={`${item.file.name} 앞으로 이동`} disabled={exporting || index === 0} onClick={() => move(item.id, index - 1)} className={orderButton}><ArrowLeft size={18} /></button>
@@ -219,6 +256,11 @@ export default function ImagePdfWorkspace() {
           </>
         )}
       </section>
+      {zoomItem && (
+        <PreviewDialog title={zoomItem.file.name} onClose={() => setZoomItem(null)}>
+          <FullImage item={zoomItem} />
+        </PreviewDialog>
+      )}
     </>
   );
 }

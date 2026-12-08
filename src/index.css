@@ -6,6 +6,36 @@
 /* Preserve the v3 split-thumbnail group hover; ordinary hover keeps v4 capability gating. */
 @custom-variant group-hover (:where(.group):hover &);
 
+@media (hover: hover) and (pointer: fine) {
+  .page-card:not(:hover):not(:focus-within) .page-zoom {
+    opacity: 0;
+    pointer-events: none;
+  }
+}
+
+.preview-sheet {
+  position: relative;
+  display: block;
+  width: 100%;
+  aspect-ratio: 210 / 297;
+  overflow: hidden;
+}
+
+.preview-sheet > img,
+.preview-dialog-content > :is(img, canvas) {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+
+.preview-dialog-content {
+  display: grid;
+  place-items: center;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  height: min(78rem, calc(92dvh - 3.5rem));
+  background: var(--color-slate-100);
+}
+
 @layer base {
   button:not(:disabled),
   [role="button"]:not(:disabled) {
