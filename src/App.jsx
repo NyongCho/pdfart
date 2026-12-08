@@ -1,8 +1,9 @@
-import React, { useState, useRef, useEffect } from 'react';
+import React, { useState, useRef, useEffect, useCallback } from 'react';
 import { Upload, Images, X, Download, ShieldCheck, Layers, Scissors, GripVertical, Eye, LockKeyhole } from 'lucide-react';
 import { Github, Coffee, Heart } from 'lucide-react';
 import SplitPdfWorkspace from './components/SplitPdfWorkspace';
 import ImagePdfWorkspace from './components/ImagePdfWorkspace';
+import PreviewDialog, { RenderedPreview } from './components/PreviewDialog';
 import OutputFilenameInput from './components/OutputFilenameInput';
 import { loadPdfRenderer } from './utils/loadPdfRenderer';
 import UnlockPdfPanel from './components/UnlockPdfPanel';
@@ -16,6 +17,11 @@ function App() {
 
   // 미리보기 데이터 상태
   const [previews, setPreviews] = useState([]);
+  const [zoomFile, setZoomFile] = useState(null);
+  const renderZoomCover = useCallback(async signal => {
+    const { renderPdfCover } = await loadPdfRenderer(signal);
+    return renderPdfCover(zoomFile, signal, 1800);
+  }, [zoomFile]);
   const [isPreviewLoading, setIsPreviewLoading] = useState(false);
   const [previewError, setPreviewError] = useState('');
   const [actionError, setActionError] = useState('');
@@ -46,7 +52,7 @@ function App() {
       try {
         const { renderPdfCover } = await loadPdfRenderer(controller.signal);
         const newPreviews = await Promise.all(files.map(async (file) => {
-          return { name: file.name, img: await renderPdfCover(file, controller.signal) };
+          return { file, img: await renderPdfCover(file, controller.signal) };
         }));
         if (!controller.signal.aborted) setPreviews(newPreviews);
       } catch (error) {
@@ -193,19 +199,19 @@ function App() {
 
                   {/* Case 1: 병합 모드 미리보기 (표지 나열) */}
                   {mode === 'merge' && !isPreviewLoading && !previewError && (
-                    <div className="grid grid-cols-2 gap-4">
+                    <div className="grid max-h-[65dvh] grid-cols-2 gap-4 overflow-y-auto overscroll-contain p-1 custom-scrollbar">
                       {previews.map((preview, i) => (
-                        <div key={i} className="bg-white p-2 rounded-lg shadow-xs group hover:shadow-md transition-all relative">
-                          <div className="absolute top-2 left-2 w-6 h-6 bg-blue-600 text-white rounded-full flex items-center justify-center text-xs font-bold z-10 shadow-md border-white border-2">
-                            {i + 1}
-                          </div>
-                          {preview.img ? (
-                            <img src={preview.img} alt={`Preview ${i}`} className="w-full h-auto rounded border border-slate-200" />
-                          ) : (
-                            <div className="w-full h-32 bg-slate-100 flex items-center justify-center text-xs text-slate-400">Loading...</div>
-                          )}
-                          <p className="text-xs text-center mt-2 font-medium truncate text-slate-500 px-1">{preview.name}</p>
-                        </div>
+                        <button type="button" key={i} aria-label={`${preview.file.name} 확대`} aria-haspopup="dialog"
+                          onClick={() => setZoomFile(preview.file)}
+                          className="min-w-0 rounded-lg bg-white p-2 shadow-xs hover:shadow-md focus-visible:outline-blue-600">
+                          <span className="preview-sheet rounded border border-slate-200">
+                            <span aria-hidden="true" className="absolute top-2 left-2 flex size-6 items-center justify-center rounded-full border-2 border-white bg-blue-600 text-xs font-bold text-white shadow-md">
+                              {i + 1}
+                            </span>
+                            <img src={preview.img} alt={`Preview ${i}`} />
+                          </span>
+                          <span className="mt-2 block truncate px-1 text-center text-xs font-medium text-slate-500">{preview.file.name}</span>
+                        </button>
                       ))}
                       {previews.length === 0 && (
                         <div className="col-span-2 text-center text-slate-400 mt-20">
@@ -234,6 +240,12 @@ function App() {
           )}
         </div>
       </div>
+
+      {zoomFile && mode === 'merge' && (
+        <PreviewDialog title={`${zoomFile.name} · 표지`} onClose={() => setZoomFile(null)}>
+          <RenderedPreview render={renderZoomCover} alt={`${zoomFile.name} 표지`} />
+        </PreviewDialog>
+      )}
 
       {/* footer */}
       <footer className="mt-20 border-t border-slate-200 py-10 text-center">

@@ -1,6 +1,7 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Download, Eye, Scissors, Upload, X } from 'lucide-react';
 import PdfPreviewList from './PdfPreviewList';
+import PreviewDialog, { RenderedPreview } from './PreviewDialog';
 import OutputFilenameInput from './OutputFilenameInput';
 import { parsePageRange } from '../utils/pageRange';
 import { loadPdfRenderer } from '../utils/loadPdfRenderer';
@@ -10,6 +11,7 @@ export default function SplitPdfWorkspace({ file, onFileChange }) {
   const [activeId, setActiveId] = useState(1);
   const [outputName, setOutputName] = useState('');
   const [preview, setPreview] = useState(null);
+  const [zoomPage, setZoomPage] = useState(null);
   const [previewError, setPreviewError] = useState('');
   const [actionError, setActionError] = useState(null);
   const [isProcessing, setIsProcessing] = useState(false);
@@ -18,6 +20,7 @@ export default function SplitPdfWorkspace({ file, onFileChange }) {
   const inputs = useRef(new Map());
   const pendingFocus = useRef(null);
   const extraction = useRef(null);
+  const renderZoomPage = useCallback(signal => preview.thumbnail(zoomPage, signal, 1800), [preview, zoomPage]);
 
   useEffect(() => {
     if (!file) return;
@@ -218,11 +221,16 @@ export default function SplitPdfWorkspace({ file, onFileChange }) {
             </div>
           )}
           {preview && (
-            <PdfPreviewList preview={preview} selectedIndices={selectedPageIndices} onSelect={addPage} disabled={isProcessing} />
+            <PdfPreviewList preview={preview} selectedIndices={selectedPageIndices} onSelect={addPage} onZoom={setZoomPage} disabled={isProcessing} />
           )}
         </div>
         <div className="mt-4 text-center text-xs text-slate-400">⚠️ 보안 알림: 미리보기 이미지는 서버로 전송되지 않고 로컬 메모리에서 생성됩니다.</div>
       </section>
+      {zoomPage !== null && (
+        <PreviewDialog title={`${zoomPage}페이지 확대 보기`} onClose={() => setZoomPage(null)}>
+          <RenderedPreview render={renderZoomPage} alt={`${zoomPage}페이지 확대 미리보기`} />
+        </PreviewDialog>
+      )}
     </>
   );
 }

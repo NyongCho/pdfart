@@ -31,11 +31,12 @@
 ### 2. 📑 PDF Merge
 - **Drag & Drop:** Easily add multiple PDF files.
 - **Reorder:** Intuitively change the merge order by dragging the file list.
-- **Live Preview:** Instantly check file covers in the right panel.
+- Click a cover in the preview panel to see the first page at a larger size.
 
 ### 3. ✂️ Split Pages
 
 - Each row creates one PDF. Type a range such as `1-3, 5-10`, or click a preview page to add it to the row you are editing.
+- Use the magnifier in the corner of a page to look closer without changing the range. Press Escape or use the close button to return.
 - Add a row with the add-file button or type `|`. Pasting `1-3, 5-10 | 1-3, 11-13` creates a nine-page PDF and a six-page PDF. Both include pages 1–3.
 - Download one result as a PDF or multiple results as a single ZIP containing PDFs numbered in row order. Scroll within the preview or jump to a page by number, all the way to the last page. Only thumbnails near the visible area are loaded.
 
@@ -54,7 +55,9 @@
 
 ### 5. Images to PDF
 
-Add JPEG, PNG, or WebP images. Drag the thumbnails or use the move buttons to set their order. Each image becomes one page in a single PDF.
+Add JPEG, PNG, WebP, or HEIC/HEIF photos. Click an image to enlarge it. Drag the thumbnails or use the move buttons to set their order. Each image becomes one page in a single PDF, with its original proportions.
+
+For HEIC/HEIF files, the browser reads the primary photo. Each photo can contain up to 64 megapixels to limit memory use during decoding.
 
 All four tabs let you choose a download filename. Leave it empty to use the default. For a multi-file extraction, entering `meeting` creates `meeting.zip` containing `meeting-01.pdf`, `meeting-02.pdf`, and so on.
 
