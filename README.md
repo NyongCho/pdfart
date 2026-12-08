@@ -57,6 +57,8 @@
 
 Add JPEG, PNG, WebP, or HEIC/HEIF photos. Click an image to enlarge it. Drag the thumbnails or use the move buttons to set their order. Each image becomes one page in a single PDF, with its original proportions.
 
+Edit each image’s working name below its thumbnail, or number all images starting at 1 in their current order. Sorting by name puts `Photo 2` before `Photo 10` and keeps equally named images in their current order.
+
 For HEIC/HEIF files, the browser reads the primary photo. Each photo can contain up to 64 megapixels to limit memory use during decoding.
 
 All four tabs let you choose a download filename. Leave it empty to use the default. For a multi-file extraction, entering `meeting` creates `meeting.zip` containing `meeting-01.pdf`, `meeting-02.pdf`, and so on.
