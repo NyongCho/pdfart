@@ -590,6 +590,52 @@ it('saves images in live preview order as one named PDF', async () => {
     }
 });
 
+it('auto-scrolls the image list during a held drag from last to first and back', async () => {
+    await setViewport(1280, 800);
+    await navigate();
+    await clickButton('이미지 → PDF');
+    const files = [];
+    const png = createCanvas(12, 12).toBuffer('image/png');
+    for (let i = 1; i <= 10; i++) {
+        const file = path.join(outputDirectory, `drag-${i}.png`);
+        await writeFile(file, png);
+        files.push(file);
+    }
+    await upload('input[aria-label="PDF로 변환할 이미지"]', files);
+    const list = 'ol[aria-label="이미지 순서"]';
+    const node = `document.querySelector('${list}')`;
+    await browser.waitForExpression(`${node}?.children.length === 10`);
+    await browser.evaluate(`${node}.scrollIntoView({ block: 'center' }); ${node}.scrollTop = ${node}.scrollHeight`);
+    const initialOrder = files.map(file => path.basename(file));
+    for (const toTop of [true, false]) {
+        const source = await pointAt(`${list} img[alt="drag-10.png"]`);
+        const destination = await browser.evaluate(`(() => {
+            const list = ${node};
+            const edge = list.getBoundingClientRect();
+            const card = list.${toTop ? 'firstElementChild' : 'lastElementChild'}.getBoundingClientRect();
+            return { x: card.left + card.width / 2, y: ${toTop ? 'edge.top + 36' : 'edge.bottom - 36'} };
+        })()`);
+        assert.ok(await browser.evaluate(`${node}.scrollHeight - ${node}.clientHeight > 200`));
+        await browser.send('Input.dispatchMouseEvent', { type: 'mousePressed', button: 'left', buttons: 1, clickCount: 1, ...source });
+        try {
+            for (const fraction of [0.1, 0.5, 1]) {
+                await browser.send('Input.dispatchMouseEvent', {
+                    type: 'mouseMoved', button: 'left', buttons: 1,
+                    x: source.x + fraction * (destination.x - source.x),
+                    y: source.y + fraction * (destination.y - source.y),
+                });
+            }
+            await browser.waitForExpression(toTop ? `${node}.scrollTop <= 1`
+                : `${node}.scrollHeight - ${node}.clientHeight - ${node}.scrollTop <= 1`);
+        } finally {
+            await browser.send('Input.dispatchMouseEvent', { type: 'mouseReleased', button: 'left', clickCount: 1, ...destination });
+        }
+        const order = await browser.evaluate(`[...${node}.querySelectorAll('img')].map(image => image.alt)`);
+        assert.deepEqual(order, toTop ? ['drag-10.png', ...initialOrder.slice(0, -1)] : initialOrder);
+        assert.equal(await browser.evaluate("Boolean(document.querySelector('dialog[open]'))"), false);
+    }
+});
+
 it('decodes a real HEIC locally and preserves full-resolution colors in the PDF', async () => {
     await navigate();
     await clickButton('이미지 → PDF');

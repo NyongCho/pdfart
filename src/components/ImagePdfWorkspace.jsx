@@ -5,6 +5,28 @@ import PreviewDialog from './PreviewDialog';
 
 const orderButton = 'inline-flex h-10 w-10 items-center justify-center rounded-lg text-slate-600 hover:bg-amber-50 hover:text-amber-800 disabled:opacity-30';
 
+function dropImageId(list, { x, y }) {
+  const hit = document.elementFromPoint(x, y);
+  let card = hit?.closest('[data-image-id]');
+  if (hit === list) {
+    // The list has padding above its first row and below its last.
+    if (y < list.firstElementChild.getBoundingClientRect().top) card = list.firstElementChild;
+    if (y > list.lastElementChild.getBoundingClientRect().bottom) card = list.lastElementChild;
+  }
+  return card?.parentElement === list ? Number(card.dataset.imageId) : null;
+}
+
+function edgeSpeed(list, y) {
+  const bounds = list.getBoundingClientRect();
+  const top = Math.max(0, bounds.top);
+  const bottom = Math.min(window.innerHeight, bounds.bottom);
+  const band = Math.min(80, (bottom - top) / 4);
+  if (band <= 0 || y < top || y > bottom) return 0;
+  const up = Math.max(0, 1 - (y - top) / band);
+  const down = Math.max(0, 1 - (bottom - y) / band);
+  return (down - up) * 1.2; // Pixels per millisecond at the edge.
+}
+
 function FullImage({ item }) {
   const canvasRef = useRef(null);
   const [status, setStatus] = useState('loading');
@@ -49,13 +71,48 @@ export default function ImagePdfWorkspace() {
   const [overUpload, setOverUpload] = useState(false);
   const [dropTarget, setDropTarget] = useState(null);
   const dragId = useRef(null);
+  const dragPoint = useRef(null);
+  const scrollFrame = useRef(null);
   const nextId = useRef(0);
   const operation = useRef(null);
 
   useLayoutEffect(() => () => {
     operation.current?.controller.abort();
     operation.current = null;
+    cancelAnimationFrame(scrollFrame.current);
   }, []);
+
+  function stopScrolling() {
+    cancelAnimationFrame(scrollFrame.current);
+    scrollFrame.current = null;
+    dragPoint.current = null;
+    setDropTarget(null);
+  }
+
+  function dragOverList(event) {
+    if (dragId.current === null || exporting) return;
+    event.preventDefault();
+    event.dataTransfer.dropEffect = 'move';
+    const list = event.currentTarget;
+    dragPoint.current = { x: event.clientX, y: event.clientY };
+    setDropTarget(dropImageId(list, dragPoint.current));
+    if (scrollFrame.current !== null) return;
+
+    let previousTime = performance.now();
+    function scroll(time) {
+      scrollFrame.current = null;
+      const point = dragPoint.current;
+      if (!point) return;
+      const speed = edgeSpeed(list, point.y);
+      if (!speed || (speed < 0 ? list.scrollTop <= 0 : list.scrollTop + list.clientHeight >= list.scrollHeight - 1)) return;
+      const elapsed = Math.min(32, Math.max(0, time - previousTime));
+      previousTime = time;
+      list.scrollTop += Math.sign(speed) * Math.max(1, Math.abs(speed) * elapsed);
+      setDropTarget(dropImageId(list, point));
+      scrollFrame.current = requestAnimationFrame(scroll);
+    }
+    scrollFrame.current = requestAnimationFrame(scroll);
+  }
 
   function finish(job) {
     if (operation.current !== job) return;
@@ -214,30 +271,31 @@ export default function ImagePdfWorkspace() {
             <p className="mt-2 mb-4 text-sm text-slate-600">이미지를 누르면 크게 볼 수 있습니다. 드래그하거나 화살표를 눌러 순서를 바꾸세요.</p>
             <ol
               aria-label="이미지 순서" tabIndex={0}
+              onDragEnter={dragOverList}
+              onDragOver={dragOverList}
+              onDragLeave={event => {
+                if (!event.currentTarget.contains(event.relatedTarget)) stopScrolling();
+              }}
+              onDrop={event => {
+                if (dragId.current === null) return;
+                event.preventDefault();
+                const target = dropImageId(event.currentTarget, { x: event.clientX, y: event.clientY });
+                if (!exporting && target !== null) move(dragId.current, items.findIndex(image => image.id === target));
+                dragId.current = null;
+                stopScrolling();
+              }}
+              onDragEnd={() => { dragId.current = null; stopScrolling(); }}
               className="grid max-h-[65dvh] grid-cols-[repeat(auto-fill,minmax(min(9rem,100%),1fr))] gap-3 overflow-y-auto overscroll-contain rounded-xl p-1 custom-scrollbar focus-visible:outline-2 focus-visible:outline-amber-700"
             >
               {items.map((item, index) => (
                 <li
-                  key={item.id} draggable={!exporting}
+                  key={item.id} data-image-id={item.id} draggable={!exporting}
                   className={`min-w-0 rounded-xl border-2 bg-white p-2 shadow-xs cursor-grab active:cursor-grabbing ${dropTarget === item.id ? 'border-amber-600' : 'border-transparent'}`}
                   onDragStart={event => {
                     dragId.current = item.id;
                     event.dataTransfer.effectAllowed = 'move';
                     event.dataTransfer.setData('text/plain', String(item.id));
                   }}
-                  onDragOver={event => {
-                    if (dragId.current === null || exporting) return;
-                    event.preventDefault();
-                    event.dataTransfer.dropEffect = 'move';
-                    setDropTarget(item.id);
-                  }}
-                  onDrop={event => {
-                    event.preventDefault();
-                    if (!exporting) move(dragId.current, index);
-                    dragId.current = null;
-                    setDropTarget(null);
-                  }}
-                  onDragEnd={() => { dragId.current = null; setDropTarget(null); }}
                 >
                   <button type="button" aria-label={`${item.file.name} 확대`} aria-haspopup="dialog"
                     onClick={() => setZoomItem(item)} className="preview-sheet rounded-lg border border-slate-200 bg-white focus-visible:outline-amber-700">
