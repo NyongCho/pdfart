@@ -8,8 +8,26 @@ import OutputFilenameInput from './components/OutputFilenameInput';
 import { loadPdfRenderer } from './utils/loadPdfRenderer';
 import UnlockPdfPanel from './components/UnlockPdfPanel';
 
+const tabs = [
+  { id: 'merge', label: '병합 (Merge)', icon: Layers, size: 'text-lg', active: 'bg-blue-600' },
+  { id: 'split', label: '추출 (Split)', icon: Scissors, size: 'text-lg', active: 'bg-purple-600' },
+  { id: 'unlock', label: '비밀번호 해제', icon: LockKeyhole, size: 'text-sm sm:text-lg', active: 'bg-emerald-700' },
+  { id: 'images', label: '이미지 → PDF', icon: Images, size: 'text-base sm:text-lg', active: 'bg-amber-700' },
+];
+
+function modeFromUrl() {
+  const requested = new URLSearchParams(window.location.search).get('tab');
+  return tabs.some(tab => tab.id === requested) ? requested : 'merge';
+}
+
+function tabHref(mode) {
+  const url = new URL(window.location.href);
+  url.searchParams.set('tab', mode);
+  return url.href;
+}
+
 function App() {
-  const [mode, setMode] = useState('merge');
+  const [mode, setMode] = useState(modeFromUrl);
   const [files, setFiles] = useState([]);
   const [mergeName, setMergeName] = useState('');
   const [splitSource, setSplitSource] = useState({ id: 0, file: null });
@@ -32,6 +50,32 @@ function App() {
   const dragOverItem = useRef(null);
 
   const [activeModal, setActiveModal] = useState(null);
+
+  const switchTab = useCallback(nextMode => {
+    if (nextMode === mode) return;
+    setMode(nextMode);
+    setFiles([]);
+    setMergeName('');
+    setSplitSource({ id: 0, file: null });
+    setZoomFile(null);
+    setActiveModal(null);
+    setIsDragging(false);
+    setActionError('');
+  }, [mode]);
+
+  useEffect(() => {
+    const restoreTab = () => switchTab(modeFromUrl());
+    window.addEventListener('popstate', restoreTab);
+    return () => window.removeEventListener('popstate', restoreTab);
+  }, [switchTab]);
+
+  function followTab(event, nextMode) {
+    if (event.button !== 0 || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    const href = event.currentTarget.href;
+    if (href !== window.location.href) window.history.pushState(null, '', href);
+    switchTab(nextMode);
+  }
 
   // --- 미리보기 생성 효과 (Effect) ---
   useEffect(() => {
@@ -125,20 +169,14 @@ function App() {
         </header>
 
         {/* 탭 메뉴 */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-1 max-w-3xl mx-auto mb-8 bg-white p-2 rounded-2xl shadow-xs border border-slate-200">
-          <button onClick={() => { setMode('merge'); setFiles([]); setMergeName(''); setActionError(''); }} className={`flex-1 py-3 rounded-xl font-bold text-lg flex items-center justify-center gap-2 transition-all ${mode === 'merge' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-500 hover:bg-slate-50'}`}>
-            <Layers size={20} /> 병합 (Merge)
-          </button>
-          <button onClick={() => { setMode('split'); selectSplitSource(null); setActionError(''); }} className={`flex-1 py-3 rounded-xl font-bold text-lg flex items-center justify-center gap-2 transition-all ${mode === 'split' ? 'bg-purple-600 text-white shadow-md' : 'text-slate-500 hover:bg-slate-50'}`}>
-            <Scissors size={20} /> 추출 (Split)
-          </button>
-          <button onClick={() => { setMode('unlock'); setActionError(''); }} className={`flex-1 py-3 rounded-xl font-bold text-sm sm:text-lg flex items-center justify-center gap-2 transition-all ${mode === 'unlock' ? 'bg-emerald-700 text-white shadow-md' : 'text-slate-500 hover:bg-slate-50'}`}>
-            <LockKeyhole size={20} /> 비밀번호 해제
-          </button>
-          <button onClick={() => { setMode('images'); setActionError(''); }} className={`py-3 rounded-xl font-bold text-base sm:text-lg flex items-center justify-center gap-2 transition-all ${mode === 'images' ? 'bg-amber-700 text-white shadow-md' : 'text-slate-500 hover:bg-slate-50'}`}>
-            <Images size={20} /> 이미지 → PDF
-          </button>
-        </div>
+        <nav aria-label="PDF 작업" className="grid grid-cols-2 sm:grid-cols-4 gap-1 max-w-3xl mx-auto mb-8 bg-white p-2 rounded-2xl shadow-xs border border-slate-200">
+          {tabs.map(tab => (
+            <a key={tab.id} href={tabHref(tab.id)} onClick={event => followTab(event, tab.id)} aria-current={mode === tab.id ? 'page' : undefined}
+              className={`py-3 rounded-xl font-bold flex items-center justify-center gap-2 transition-all ${tab.size} ${mode === tab.id ? `${tab.active} text-white shadow-md` : 'text-slate-500 hover:bg-slate-50'}`}>
+              <tab.icon size={20} aria-hidden="true" /> {tab.label}
+            </a>
+          ))}
+        </nav>
 
         {/* 메인 레이아웃 (좌: 컨트롤, 우: 미리보기) */}
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 items-start">

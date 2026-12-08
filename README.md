@@ -24,6 +24,8 @@
 
 ## ✨ Key Features
 
+Select a tab and copy its address to share that tool. [Merge PDFs](https://pdfart.vercel.app/?tab=merge) · [Extract pages](https://pdfart.vercel.app/?tab=split) · [Unlock a PDF](https://pdfart.vercel.app/?tab=unlock) · [Images to PDF](https://pdfart.vercel.app/?tab=images)
+
 ### 1. 🔒 Privacy First
 - **Serverless:** No backend server. All operations are processed in your PC memory using WebAssembly and JavaScript.
 - **No Uploads:** Your sensitive data (passports, contracts) is never at risk of leakage.

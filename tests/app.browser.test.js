@@ -98,9 +98,9 @@ after(async () => {
     cleanupTrace('END', 'after');
 });
 
-const navigate = async () => {
+const navigate = async (address = url) => {
     const loaded = waitForCdpEvent(browser, 'Page.loadEventFired', { timeoutMs: 10000 });
-    const navigation = browser.send('Page.navigate', { url });
+    const navigation = browser.send('Page.navigate', { url: address });
     try {
         await Promise.all([navigation, loaded]);
     } finally {
@@ -116,7 +116,7 @@ const upload = async (selector, files) => {
 };
 
 const clickButton = text => browser.evaluate(`
-    [...document.querySelectorAll('button')].find(button => button.textContent.includes(${JSON.stringify(text)}))?.click()
+    [...document.querySelectorAll('button, nav a')].find(control => control.textContent.includes(${JSON.stringify(text)}))?.click()
 `);
 
 const pointAt = async selector => {
@@ -198,7 +198,7 @@ const captureVisualEvidence = async (name) => {
 const readStyleContract = () => browser.evaluate(`
     (() => {
         const heading = document.querySelector('h1');
-        const tabList = heading.closest('div').querySelector('header + div');
+        const tabList = heading.closest('div').querySelector('nav');
         const panels = [...document.querySelectorAll('main, body *')].filter(element =>
             element.classList?.contains('min-h-[500px]')
         );
@@ -214,7 +214,7 @@ const readStyleContract = () => browser.evaluate(`
                 borderRadius: style(tabList).borderRadius,
                 borderTopWidth: style(tabList).borderTopWidth,
                 boxShadow: style(tabList).boxShadow,
-                buttonCursor: style(tabList.querySelector('button')).cursor,
+                linkCursor: style(tabList.querySelector('a')).cursor,
             },
             panels: panels.map(panel => rect(panel)),
             previewSurface: {
@@ -364,6 +364,36 @@ it('completes repeated same-URL navigation without losing the load event', async
     await navigate();
 
     assert.equal(await browser.evaluate("document.readyState === 'complete' && document.querySelector('h1')?.textContent.includes('PDFart')"), true);
+});
+
+it('opens shared tab links and follows reload, back and forward navigation', async () => {
+    const panels = {
+        images: 'input[aria-label="PDF로 변환할 이미지"]',
+        unlock: 'input[data-mode="unlock"]',
+        split: 'input[aria-label="추출할 원본 PDF"]',
+        merge: 'input[type="file"][multiple][accept=".pdf"]',
+    };
+    const hasPanel = tab => `Boolean(document.querySelector(${JSON.stringify(panels[tab])}))`;
+    for (const tab of Object.keys(panels)) {
+        await navigate(`${url}?tab=${tab}`);
+        await browser.waitForExpression(hasPanel(tab));
+        assert.equal(await browser.evaluate("document.querySelector('nav a[aria-current=page]').href"), `${url}?tab=${tab}`);
+    }
+    await navigate(`${url}?from=test&tab=unknown`);
+    await browser.waitForExpression(hasPanel('merge'));
+    await clickAt('nav a[href*="tab=images"]');
+    await browser.waitForExpression(hasPanel('images'));
+    const sharedUrl = await browser.evaluate('location.href');
+    assert.equal(new URL(sharedUrl).searchParams.get('tab'), 'images');
+    assert.equal(new URL(sharedUrl).searchParams.get('from'), 'test');
+    await navigate(sharedUrl);
+    await browser.waitForExpression(hasPanel('images'));
+    await clickAt('nav a[href*="tab=split"]');
+    await browser.waitForExpression(hasPanel('split'));
+    await browser.evaluate('history.back()');
+    await browser.waitForExpression(hasPanel('images'));
+    await browser.evaluate('history.forward()');
+    await browser.waitForExpression(hasPanel('split'));
 });
 
 it('does not request a PDF engine while the page is empty', async () => {
@@ -1389,7 +1419,7 @@ it('preserves the production layout and visual utility contract', async () => {
         assert.equal(emptyMerge.tabs.borderRadius, '16px');
         assert.equal(emptyMerge.tabs.borderTopWidth, '1px');
         assert.notEqual(emptyMerge.tabs.boxShadow, 'none');
-        assert.equal(emptyMerge.tabs.buttonCursor, 'pointer');
+        assert.equal(emptyMerge.tabs.linkCursor, 'pointer');
         assert.equal(emptyMerge.previewSurface.borderRadius, '16px');
         assert.notEqual(emptyMerge.previewSurface.boxShadow, 'none');
         assert.equal(emptyMerge.panels.length, 2);

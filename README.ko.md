@@ -24,6 +24,8 @@
 
 ## ✨ 주요 기능 (Key Features)
 
+탭을 선택한 뒤 주소창의 링크를 복사하면 같은 작업 화면을 공유할 수 있습니다. [PDF 병합](https://pdfart.vercel.app/?tab=merge) · [페이지 추출](https://pdfart.vercel.app/?tab=split) · [비밀번호 해제](https://pdfart.vercel.app/?tab=unlock) · [이미지 → PDF](https://pdfart.vercel.app/?tab=images)
+
 ### 1. 🔒 철통 보안 (Privacy First)
 - **Serverless:** 백엔드 서버가 없습니다. 모든 연산은 사용자의 PC 메모리에서 WebAssembly와 JavaScript로 처리됩니다.
 - **No Uploads:** 민감한 개인정보(여권, 계약서 등)가 외부로 유출될 걱정이 없습니다.

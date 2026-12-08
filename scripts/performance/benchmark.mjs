@@ -394,7 +394,7 @@ const main = async () => {
         await browser.send('DOM.setFileInputFiles', { nodeId, files: paths });
     };
     const click = text => browser.evaluate(`
-        [...document.querySelectorAll('button')].find(button => button.textContent.includes(${JSON.stringify(text)}))?.click()
+        [...document.querySelectorAll('button, nav a')].find(control => control.textContent.includes(${JSON.stringify(text)}))?.click()
     `);
     const setRange = value => browser.evaluate(`(() => {
         const input = document.querySelector('input[type=text]');
