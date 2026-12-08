@@ -11,5 +11,7 @@ export default defineConfig({
   },
   build: {
     target: 'esnext',
+    // Open tabs use this map if a deployment replaces their preview chunk.
+    manifest: 'preview-assets-v1.json',
   },
 })

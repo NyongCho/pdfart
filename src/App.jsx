@@ -2,6 +2,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import { Upload, FileText, X, Download, ShieldCheck, Layers, Scissors, GripVertical, Eye, LockKeyhole } from 'lucide-react';
 import { Github, Coffee, Heart } from 'lucide-react';
 import SplitPdfWorkspace from './components/SplitPdfWorkspace';
+import { loadPdfRenderer } from './utils/loadPdfRenderer';
 import UnlockPdfPanel from './components/UnlockPdfPanel';
 
 function App() {
@@ -40,7 +41,7 @@ function App() {
       setPreviews([]);
 
       try {
-        const { renderPdfCover } = await import('./utils/pdfRenderer');
+        const { renderPdfCover } = await loadPdfRenderer(controller.signal);
         const newPreviews = await Promise.all(files.map(async (file) => {
           return { name: file.name, img: await renderPdfCover(file, controller.signal) };
         }));

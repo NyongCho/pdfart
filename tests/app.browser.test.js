@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { Buffer } from 'node:buffer';
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import process from 'node:process';
@@ -399,6 +399,36 @@ it('shows a preview loading failure and recovers its loading state', async () =>
     await browser.waitForExpression("document.querySelector('[role=alert]')?.textContent.includes('미리보기')");
     assert.equal(await browser.evaluate("document.body.textContent.includes('미리보기 불러오는 중')"), false);
     await browser.send('Network.setBlockedURLs', { urls: [] });
+});
+
+it('recovers the preview in an open tab across a deployment and retains the file and ranges', async () => {
+    const live = path.join(outputDirectory, 'dist');
+    const manifestPath = path.join(live, 'preview-assets-v1.json');
+    const originalManifest = await readFile(manifestPath, 'utf8');
+    const manifest = JSON.parse(originalManifest);
+    const renderer = manifest['src/utils/pdfRenderer.js'];
+    const originalFile = renderer.file;
+    const nextFile = originalFile.replace('pdfRenderer-', 'pdfRenderer-next-');
+    await navigate();
+    await clickButton('추출 (Split)');
+    const opened = await browser.evaluate('performance.timeOrigin');
+    // Replace the deployed asset after the tab has loaded its original import URL.
+    await rename(path.join(live, originalFile), path.join(live, nextFile));
+    try {
+        renderer.file = nextFile;
+        await writeFile(manifestPath, JSON.stringify(manifest));
+        await upload('input[type=file]:not([multiple])', splitPdfPath);
+        await setTextInput('1|2');
+        await browser.waitForExpression(`document.querySelector('img[alt="Page 2"]')?.naturalWidth > 0`);
+        assert.equal(await browser.evaluate('performance.timeOrigin'), opened);
+        assert.deepEqual(await ranges(), ['1', '2']);
+        await assertSelectedThumbnails(['Page 2']);
+        assert.equal(await browser.evaluate("document.body.innerText.includes('split-fixture.pdf')"), true);
+        assert.equal(await browser.evaluate("performance.getEntriesByType('resource').some(entry => entry.name.includes('/pdfRenderer-next-'))"), true);
+    } finally {
+        await rename(path.join(live, nextFile), path.join(live, originalFile));
+        await writeFile(manifestPath, originalManifest);
+    }
 });
 
 it('renders merge and split previews after their first deferred engine load', async () => {
