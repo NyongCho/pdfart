@@ -121,7 +121,7 @@ const clickButton = text => browser.evaluate(`
 
 const setTextInput = value => browser.evaluate(`
     (() => {
-        const input = document.querySelector('input[type=text]');
+        const input = document.querySelector('input[id^=split-range-]');
         const setter = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set;
         setter.call(input, ${JSON.stringify(value)});
         input.dispatchEvent(new Event('input', { bubbles: true }));
@@ -217,9 +217,9 @@ const openSplit = async (file = hundredPagePdfPath) => {
     await upload('input[type=file]:not([multiple])', file);
 };
 
-const ranges = () => browser.evaluate("[...document.querySelectorAll('input[type=text]')].map(input => input.value.trim())");
-const focusRange = index => browser.evaluate(`document.querySelectorAll('input[type=text]')[${index}].focus()`);
-const focusedRange = () => browser.evaluate("[...document.querySelectorAll('input[type=text]')].indexOf(document.activeElement)");
+const ranges = () => browser.evaluate("[...document.querySelectorAll('input[id^=split-range-]')].map(input => input.value.trim())");
+const focusRange = index => browser.evaluate(`document.querySelectorAll('input[id^=split-range-]')[${index}].focus()`);
+const focusedRange = () => browser.evaluate("[...document.querySelectorAll('input[id^=split-range-]')].indexOf(document.activeElement)");
 const assertSelectedThumbnails = async expected => {
     const selection = "[...document.querySelectorAll('button[aria-pressed=true] img')].map(image => image.alt)";
     await browser.waitForExpression(`${selection}.join(',') === ${JSON.stringify(expected.join(','))}`);
@@ -473,8 +473,10 @@ it('downloads merged and split PDFs through the deferred action engine', async (
 
     await navigate();
     await upload('input[type=file][multiple]', [pdfPath, secondPdfPath]);
+    await setInputValue('input[name=outputFilename]', '병합 결과.pdf');
     await clickButton('병합 다운로드');
     const mergedPath = await waitForDownload(downloadDirectory);
+    assert.equal(path.basename(mergedPath), '병합 결과.pdf');
     const merged = await PDFDocument.load(await readFile(mergedPath));
     assert.deepEqual(merged.getPages().map(page => page.getWidth()), [200, 300, 400]);
 
@@ -483,10 +485,113 @@ it('downloads merged and split PDFs through the deferred action engine', async (
     await clickButton('추출 (Split)');
     await upload('input[type=file]:not([multiple])', splitPdfPath);
     await setTextInput('2');
+    await setInputValue('input[name=outputFilename]', '선택한 쪽');
     await clickButton('추출 다운로드');
     const splitPath = await waitForDownload(downloadDirectory);
+    assert.equal(path.basename(splitPath), '선택한 쪽.pdf');
     const split = await PDFDocument.load(await readFile(splitPath));
     assert.deepEqual(split.getPages().map(page => page.getWidth()), [300]);
+});
+
+it('saves images in live preview order as one named PDF', async () => {
+    await setViewport(1280, 1000);
+    const inputs = [];
+    for (const [filename, mime, color, width, height] of [
+        ['가로.png', 'image/png', 'red', 80, 40],
+        ['세로.jpg', 'image/jpeg', 'blue', 40, 80],
+        ['정사각.webp', 'image/webp', 'green', 60, 60],
+    ]) {
+        const canvas = createCanvas(width, height);
+        const ctx = canvas.getContext('2d');
+        ctx.fillStyle = color;
+        ctx.fillRect(0, 0, width, height);
+        const imagePath = path.join(outputDirectory, filename);
+        await writeFile(imagePath, canvas.toBuffer(mime));
+        inputs.push(imagePath);
+    }
+    await navigate();
+    await clickButton('이미지 → PDF');
+    const picker = 'input[aria-label="PDF로 변환할 이미지"]';
+    await upload(picker, inputs.slice(0, 2));
+    await upload(picker, inputs[2]);
+    const list = 'ol[aria-label="이미지 순서"]';
+    const order = () => browser.evaluate(`[...document.querySelectorAll('${list} img')].map(image => image.alt)`);
+    await browser.waitForExpression(`document.querySelectorAll('${list} img').length === 3 && [...document.querySelectorAll('${list} img')].every(image => image.naturalWidth > 0)`);
+    assert.deepEqual(await order(), ['가로.png', '세로.jpg', '정사각.webp']);
+    await browser.evaluate(`(() => {
+        const items = document.querySelectorAll('${list} li');
+        const dataTransfer = new DataTransfer();
+        for (const [target, type] of [[items[2], 'dragstart'], [items[0], 'dragover'], [items[0], 'drop'], [items[2], 'dragend']]) {
+            target.dispatchEvent(new DragEvent(type, { bubbles: true, cancelable: true, dataTransfer }));
+        }
+    })()`);
+    assert.deepEqual(await order(), ['정사각.webp', '가로.png', '세로.jpg']);
+    await browser.evaluate("document.querySelector('button[aria-label=\"세로.jpg 앞으로 이동\"]').click()");
+    assert.deepEqual(await order(), ['정사각.webp', '세로.jpg', '가로.png']);
+    const directory = await mkdtemp(path.join(outputDirectory, 'image-download-'));
+    await browser.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: directory });
+    await setInputValue('input[name=outputFilename]', '앨범.pdf');
+    await captureVisualEvidence('desktop-image-pdf');
+    await clickButton('PDF 다운로드');
+    const downloaded = await waitForDownload(directory);
+    assert.equal(path.basename(downloaded), '앨범.pdf');
+    const result = await getDocument({ data: new Uint8Array(await readFile(downloaded)), verbosity: 0 }).promise;
+    try {
+        assert.equal(result.numPages, 3);
+        for (const [i, [ratio, rgb]] of [[1, [0, 128, 0]], [0.5, [0, 0, 255]], [2, [255, 0, 0]]].entries()) {
+            const page = await result.getPage(i + 1);
+            const viewport = page.getViewport({ scale: 1 });
+            assert.equal(viewport.width / viewport.height, ratio);
+            const ctx = createCanvas(viewport.width, viewport.height).getContext('2d');
+            await page.render({ canvasContext: ctx, viewport }).promise;
+            const pixel = ctx.getImageData(viewport.width / 2, viewport.height / 2, 1, 1).data;
+            assert.ok(rgb.every((v, channel) => Math.abs(pixel[channel] - v) <= 5), `page ${i + 1}: ${pixel}`);
+        }
+    } finally {
+        await result.destroy();
+    }
+});
+
+it('accepts a new mobile image drop immediately after cancelling a pending import', async () => {
+    await setViewport(390, 844);
+    try {
+        await navigate();
+        await clickButton('이미지 → PDF');
+        await browser.evaluate(`(async () => {
+            const canvas = document.createElement('canvas');
+            canvas.width = 40;
+            canvas.height = 20;
+            const blob = await new Promise(resolve => canvas.toBlob(resolve));
+            const decode = window.createImageBitmap.bind(window);
+            window.createImageBitmap = async (file, ...args) => {
+                if (file.name === '대기.png') await new Promise(resolve => { window.finishDecode = resolve; });
+                return decode(file, ...args);
+            };
+            window.dropImages = names => {
+                const dataTransfer = new DataTransfer();
+                for (const name of names) dataTransfer.items.add(new File([name.endsWith('.png') ? blob : 'invalid'], name));
+                document.querySelector('input[type=file]').dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer }));
+            };
+            window.dropImages(['대기.png']);
+        })()`);
+        await browser.waitForExpression("typeof window.finishDecode === 'function'");
+        await clickButton('취소');
+        await browser.evaluate("window.dropImages(['미지원.txt', '새 이미지.png'])");
+        await browser.evaluate('window.finishDecode()');
+        await browser.waitForExpression("document.querySelector('img[alt=\"새 이미지.png\"]')?.naturalWidth > 0");
+        assert.equal(await browser.evaluate("document.querySelectorAll('ol[aria-label=\"이미지 순서\"] li').length"), 1);
+        assert.match(await browser.evaluate("document.querySelector('[role=alert]').textContent"), /미지원\.txt/);
+        assert.equal(await browser.evaluate('document.documentElement.scrollWidth > innerWidth'), false);
+        await captureVisualEvidence('mobile-image-pdf');
+        const directory = await mkdtemp(path.join(outputDirectory, 'image-default-'));
+        await browser.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: directory });
+        await clickButton('PDF 다운로드');
+        assert.equal(path.basename(await waitForDownload(directory)), '이미지.pdf');
+        await browser.evaluate("document.querySelector('button[aria-label=\"새 이미지.png 삭제\"]').click()");
+        assert.equal(await browser.evaluate("Boolean(document.querySelector('ol[aria-label=\"이미지 순서\"]'))"), false);
+    } finally {
+        await setViewport(1280, 1000);
+    }
 });
 
 it('splits a typed pipe and inserts pasted ranges at the active file', async () => {
@@ -501,7 +606,7 @@ it('splits a typed pipe and inserts pasted ranges at the active file', async () 
     await browser.send('Input.insertText', { text: '9' });
     await focusRange(1);
     await pasteText('4|7');
-    await browser.waitForExpression("document.querySelectorAll('input[type=text]').length === 4");
+    await browser.waitForExpression("document.querySelectorAll('input[id^=split-range-]').length === 4");
     assert.deepEqual(await ranges(), ['1', '4', '7', '9']);
     assert.equal(await focusedRange(), 2);
     await browser.evaluate(`document.querySelector('[aria-label="파일 1 삭제"]').click()`);
@@ -607,7 +712,7 @@ it('downloads one ZIP with the two named PDFs and their requested source pages i
     await browser.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: directory });
     await focusRange(0);
     await pasteText('1-3, 5-10 | 1-3, 11-13');
-    await browser.waitForExpression("document.querySelectorAll('input[type=text]').length === 2");
+    await browser.waitForExpression("document.querySelectorAll('input[id^=split-range-]').length === 2");
     assert.deepEqual(await ranges(), ['1-3, 5-10', '1-3, 11-13']);
     await clickButton('PDF 2개 추출 (ZIP)');
     const archivePath = await waitForDownload(directory, '.zip');
@@ -618,6 +723,22 @@ it('downloads one ZIP with the two named PDFs and their requested source pages i
     const sourcePageNumbers = async bytes => (await PDFDocument.load(bytes)).getPages().map(page => page.getWidth() - 200);
     assert.deepEqual(await sourcePageNumbers(entries['자료-01.pdf']), [1, 2, 3, 5, 6, 7, 8, 9, 10]);
     assert.deepEqual(await sourcePageNumbers(entries['자료-02.pdf']), [1, 2, 3, 11, 12, 13]);
+});
+
+it('uses the chosen extraction name for the archive and numbered entries', async () => {
+    await openSplit(splitPdfPath);
+    await browser.evaluate("document.querySelector('input[name=outputFilename]').focus()");
+    await setInputValue('input[name=outputFilename]', '워크숍.pdf');
+    await focusRange(0);
+    await setTextInput('2|1');
+    assert.equal(await browser.evaluate("document.querySelector('input[name=outputFilename]').value"), '워크숍');
+    const directory = await mkdtemp(path.join(outputDirectory, 'named-split-'));
+    await browser.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: directory });
+    await clickButton('PDF 2개 추출 (ZIP)');
+    const archive = await waitForDownload(directory, '.zip');
+    assert.equal(path.basename(archive), '워크숍.zip');
+    const { unzipSync } = await import('fflate');
+    assert.deepEqual(Object.keys(unzipSync(await readFile(archive))), ['워크숍-01.pdf', '워크숍-02.pdf']);
 });
 
 it('scrolls to the final preview page on mobile and extracts the selected range', async () => {
@@ -700,9 +821,10 @@ it('rejects a wrong password, clears it, then downloads a real unencrypted prese
     assert.deepEqual(await readdir(downloadDirectory), []);
 
     await setInputValue('#unlock-password', 'public-AES128-pass');
+    await setInputValue('input[name=outputFilename]', '열린 문서');
     await clickButton('비밀번호 해제 다운로드');
     const downloadedPath = await waitForDownload(downloadDirectory);
-    assert.match(path.basename(downloadedPath), /^aes128-unlocked\.pdf$/);
+    assert.equal(path.basename(downloadedPath), '열린 문서.pdf');
     const unlocked = await PDFDocument.load(await readFile(downloadedPath));
     assert.equal(unlocked.isEncrypted, false);
     assert.equal(unlocked.getPageCount(), 1);
@@ -1090,7 +1212,7 @@ it('preserves the production layout and visual utility contract', async () => {
         await setTextInput('1|2');
         assert.deepEqual(await ranges(), ['1', '2']);
         assert.match(await browser.evaluate('document.body.innerText'), /파일 2 미리보기/);
-        await browser.evaluate("document.querySelector('input[type=text]').scrollIntoView({ block: 'center' })");
+        await browser.evaluate("document.querySelector('input[id^=split-range-]').scrollIntoView({ block: 'center' })");
         await captureVisualEvidence(`${viewport.name}-split-multiple`);
 
         await clickButton('비밀번호 해제');

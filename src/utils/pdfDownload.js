@@ -16,8 +16,23 @@ const downloadFile = (data, filename, type, options) => {
     }
 };
 
+function customStem(name = '') {
+    let stem = name.split(/[\\/]/).pop().trim()
+        .replace(/[.\s]+$/, '')
+        .replace(/(?:\s*\.(?:pdf|zip))+$/i, '')
+        .replace(/^[.\s]+|[.\s]+$/g, '')
+        .replace(/[\p{Cc}<>:"|?*]/gu, '_');
+    if (/^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])\s*(?:\.|$)/i.test(stem)) {
+        stem = `_${stem}`;
+    }
+    // Leave space in a 255-byte filename for even a ten-digit archive entry number.
+    const { read } = new TextEncoder().encodeInto(stem, new Uint8Array(240));
+    return stem.slice(0, read).replace(/[.\s]+$/, '');
+}
+
 export const downloadPdf = (data, filename, options = {}) => {
-    downloadFile(data, filename, 'application/pdf', options);
+    const stem = customStem(options.outputName);
+    downloadFile(data, stem ? `${stem}.pdf` : filename, 'application/pdf', options);
 };
 
 export const downloadExtractedPdfs = async (results, sourceName, options = {}) => {
@@ -29,7 +44,8 @@ export const downloadExtractedPdfs = async (results, sourceName, options = {}) =
 
     const { zipSync } = await import('fflate');
     options.signal?.throwIfAborted();
-    const stem = sourceName.split(/[\\/]/).pop().replace(/\.pdf$/i, '');
+    const requestedStem = customStem(options.outputName);
+    const stem = requestedStem || sourceName.split(/[\\/]/).pop().replace(/\.pdf$/i, '');
     const digits = Math.max(2, String(results.length).length);
     const entries = {};
     results.forEach((bytes, index) => {
@@ -37,5 +53,6 @@ export const downloadExtractedPdfs = async (results, sourceName, options = {}) =
         entries[`${stem}-${number}.pdf`] = bytes;
     });
     const archive = zipSync(entries, { level: 0 });
-    downloadFile(archive, `${stem}-추출.zip`, 'application/zip', options);
+    const filename = requestedStem ? `${requestedStem}.zip` : `${stem}-추출.zip`;
+    downloadFile(archive, filename, 'application/zip', options);
 };
