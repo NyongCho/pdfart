@@ -98,7 +98,7 @@ export async function imagesToPdf(items, signal) {
       await image.embed();
     } catch (error) {
       signal.throwIfAborted();
-      throw new Error(`${item.file.name} — ${error.message}`);
+      throw new Error(`${item.displayName || item.file.name} — ${error.message}`);
     }
   }
   signal.throwIfAborted();

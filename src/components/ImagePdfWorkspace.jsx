@@ -1,9 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { ArrowLeft, ArrowRight, Download, Images, Upload, X } from 'lucide-react';
+import { ArrowDownAZ, ArrowLeft, ArrowRight, Download, Images, ListOrdered, Upload, X } from 'lucide-react';
 import OutputFilenameInput from './OutputFilenameInput';
 import PreviewDialog from './PreviewDialog';
 
 const orderButton = 'inline-flex h-10 w-10 items-center justify-center rounded-lg text-slate-600 hover:bg-amber-50 hover:text-amber-800 disabled:opacity-30';
+const listAction = 'inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-medium text-slate-700 hover:border-amber-500 focus-visible:outline-amber-700 disabled:opacity-50';
+const nameOrder = new Intl.Collator('ko', { numeric: true, sensitivity: 'base' });
 
 function dropImageId(list, { x, y }) {
   const hit = document.elementFromPoint(x, y);
@@ -54,7 +56,7 @@ function FullImage({ item }) {
 
   return (
     <>
-      <canvas ref={canvasRef} role="img" aria-label={item.file.name} hidden={status !== 'ready'} />
+      <canvas ref={canvasRef} role="img" aria-label={item.displayName} hidden={status !== 'ready'} />
       {status === 'loading' && <p role="status">미리보기 불러오는 중…</p>}
       {status === 'error' && <p role="alert">확대 미리보기를 불러오지 못했습니다.</p>}
     </>
@@ -64,6 +66,7 @@ function FullImage({ item }) {
 export default function ImagePdfWorkspace() {
   const [items, setItems] = useState([]);
   const [zoomItem, setZoomItem] = useState(null);
+  const [editingId, setEditingId] = useState(null);
   const [name, setName] = useState('');
   const [status, setStatus] = useState('');
   const [errors, setErrors] = useState([]);
@@ -139,7 +142,7 @@ export default function ImagePdfWorkspace() {
         try {
           const image = await prepareImage(file, signal);
           signal.throwIfAborted();
-          const item = { ...image, id: nextId.current++ };
+          const item = { ...image, id: nextId.current++, displayName: file.name };
           setItems(previous => [...previous, item]);
         } catch (error) {
           signal.throwIfAborted();
@@ -160,19 +163,33 @@ export default function ImagePdfWorkspace() {
     if (!item || !target || item === target) return;
     setItems(previous => {
       const ordered = [...previous];
-      const from = ordered.indexOf(item);
-      const to = ordered.indexOf(target);
+      const from = ordered.findIndex(image => image.id === id);
+      const to = ordered.findIndex(image => image.id === target.id);
       if (from === -1 || to === -1) return previous;
-      ordered.splice(from, 1);
-      ordered.splice(to, 0, item);
+      const [moved] = ordered.splice(from, 1);
+      ordered.splice(to, 0, moved);
       return ordered;
     });
-    setAnnouncement(`${targetIndex + 1}페이지로 이동했습니다. ${item.file.name}`);
+    setAnnouncement(`${targetIndex + 1}페이지로 이동했습니다. ${item.displayName}`);
+  }
+
+  function rename(id, displayName) {
+    setItems(previous => previous.map(item => item.id === id ? { ...item, displayName } : item));
+  }
+
+  function numberImages() {
+    setItems(previous => previous.map((item, index) => ({ ...item, displayName: String(index + 1) })));
+    setAnnouncement('현재 순서대로 이미지 이름을 1부터 번호로 변경했습니다.');
+  }
+
+  function sortByName() {
+    setItems(previous => [...previous].sort((a, b) => nameOrder.compare(a.displayName, b.displayName)));
+    setAnnouncement('이미지를 이름순으로 정렬했습니다.');
   }
 
   function remove(item) {
     setItems(previous => previous.filter(image => image.id !== item.id));
-    setAnnouncement(`이미지를 삭제했습니다. ${item.file.name}`);
+    setAnnouncement(`이미지를 삭제했습니다. ${item.displayName}`);
   }
 
   async function save() {
@@ -268,7 +285,15 @@ export default function ImagePdfWorkspace() {
           </div>
         ) : (
           <>
-            <p className="mt-2 mb-4 text-sm text-slate-600">이미지를 누르면 크게 볼 수 있습니다. 드래그하거나 화살표를 눌러 순서를 바꾸세요.</p>
+            <p className="my-2 text-sm text-slate-600">이미지를 누르면 크게 볼 수 있습니다. 이름을 편집한 뒤 정렬하거나, 드래그와 화살표로 순서를 바꾸세요.</p>
+            <div className="mb-3 flex flex-wrap gap-2">
+              <button type="button" onClick={numberImages} disabled={Boolean(status)} className={listAction}>
+                <ListOrdered size={16} aria-hidden="true" />번호로 이름 변경
+              </button>
+              <button type="button" onClick={sortByName} disabled={Boolean(status) || items.length < 2} className={listAction}>
+                <ArrowDownAZ size={16} aria-hidden="true" />이름순 정렬
+              </button>
+            </div>
             <ol
               aria-label="이미지 순서" tabIndex={0}
               onDragEnter={dragOverList}
@@ -289,24 +314,37 @@ export default function ImagePdfWorkspace() {
             >
               {items.map((item, index) => (
                 <li
-                  key={item.id} data-image-id={item.id} draggable={!exporting}
+                  key={item.id} data-image-id={item.id} draggable={!exporting && editingId !== item.id}
                   className={`min-w-0 rounded-xl border-2 bg-white p-2 shadow-xs cursor-grab active:cursor-grabbing ${dropTarget === item.id ? 'border-amber-600' : 'border-transparent'}`}
                   onDragStart={event => {
+                    if (event.target !== event.currentTarget) return;
                     dragId.current = item.id;
                     event.dataTransfer.effectAllowed = 'move';
                     event.dataTransfer.setData('text/plain', String(item.id));
                   }}
                 >
-                  <button type="button" aria-label={`${item.file.name} 확대`} aria-haspopup="dialog"
+                  <button type="button" aria-label={`${item.displayName} 확대`} aria-haspopup="dialog"
                     onClick={() => setZoomItem(item)} className="preview-sheet rounded-lg border border-slate-200 bg-white focus-visible:outline-amber-700">
-                    <img src={item.thumbnail} alt={item.file.name} draggable={false} />
+                    <img src={item.thumbnail} alt={item.displayName} draggable={false} />
                     <span className="absolute top-1 left-1 rounded-full bg-amber-700 px-2 py-0.5 text-xs font-bold text-white">{index + 1}</span>
                   </button>
-                  <p className="mt-2 truncate px-1 text-sm font-medium text-slate-700" title={item.file.name}>{item.file.name}</p>
+                  <input type="text" aria-label={`${index + 1}페이지 이미지 이름`} title={`원본 파일명: ${item.file.name}`}
+                    value={item.displayName} disabled={exporting}
+                    onFocus={() => setEditingId(item.id)}
+                    onChange={event => rename(item.id, event.target.value)}
+                    onBlur={event => {
+                      setEditingId(null);
+                      const value = event.currentTarget.value.trim() || item.file.name;
+                      if (value !== item.displayName) rename(item.id, value);
+                    }}
+                    onKeyDown={event => {
+                      if (event.key === 'Enter' && !event.nativeEvent.isComposing) event.currentTarget.blur();
+                    }}
+                    className="mt-2 w-full min-w-0 cursor-text rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm text-slate-800 focus-visible:outline-amber-700" />
                   <div className="flex items-center">
-                    <button type="button" aria-label={`${item.file.name} 앞으로 이동`} disabled={exporting || index === 0} onClick={() => move(item.id, index - 1)} className={orderButton}><ArrowLeft size={18} /></button>
-                    <button type="button" aria-label={`${item.file.name} 뒤로 이동`} disabled={exporting || index === items.length - 1} onClick={() => move(item.id, index + 1)} className={orderButton}><ArrowRight size={18} /></button>
-                    <button type="button" aria-label={`${item.file.name} 삭제`} disabled={exporting} onClick={() => remove(item)} className="ml-auto inline-flex h-10 w-10 items-center justify-center rounded-lg text-slate-500 hover:bg-red-100 hover:text-red-600 disabled:opacity-30"><X size={18} /></button>
+                    <button type="button" aria-label={`${item.displayName} 앞으로 이동`} disabled={exporting || index === 0} onClick={() => move(item.id, index - 1)} className={orderButton}><ArrowLeft size={18} /></button>
+                    <button type="button" aria-label={`${item.displayName} 뒤로 이동`} disabled={exporting || index === items.length - 1} onClick={() => move(item.id, index + 1)} className={orderButton}><ArrowRight size={18} /></button>
+                    <button type="button" aria-label={`${item.displayName} 삭제`} disabled={exporting} onClick={() => remove(item)} className="ml-auto inline-flex h-10 w-10 items-center justify-center rounded-lg text-slate-500 hover:bg-red-100 hover:text-red-600 disabled:opacity-30"><X size={18} /></button>
                   </div>
                 </li>
               ))}
@@ -315,7 +353,7 @@ export default function ImagePdfWorkspace() {
         )}
       </section>
       {zoomItem && (
-        <PreviewDialog title={zoomItem.file.name} onClose={() => setZoomItem(null)}>
+        <PreviewDialog title={zoomItem.displayName} onClose={() => setZoomItem(null)}>
           <FullImage item={zoomItem} />
         </PreviewDialog>
       )}

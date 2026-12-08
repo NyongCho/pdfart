@@ -590,6 +590,40 @@ it('saves images in live preview order as one named PDF', async () => {
     }
 });
 
+it('renames and numbers images, then exports a stable numeric name sort', async () => {
+    await navigate();
+    await clickButton('이미지 → PDF');
+    const files = [];
+    for (const width of [11, 12, 13, 14]) {
+        const file = path.join(outputDirectory, `source-${width}.png`);
+        await writeFile(file, createCanvas(width, 20).toBuffer('image/png'));
+        files.push(file);
+    }
+    await upload('input[aria-label="PDF로 변환할 이미지"]', files);
+    await browser.waitForExpression("document.querySelectorAll('ol[aria-label=\"이미지 순서\"] img').length === 4 && !document.querySelector('[role=status]')");
+    const names = () => browser.evaluate("[...document.querySelectorAll('ol li img')].map(img => img.alt)");
+    await clickButton('번호로 이름 변경');
+    assert.deepEqual(await names(), ['1', '2', '3', '4']);
+    const field = page => `input[aria-label="${page}페이지 이미지 이름"]`;
+    await clickAt(field(1));
+    await setInputValue(field(1), '  ');
+    await browser.evaluate('document.activeElement.blur()');
+    assert.equal((await names())[0], 'source-11.png');
+    for (const [i, label] of ['사진 10', '사진 2', '사진 1', '사진 2'].entries()) {
+        await setInputValue(field(i + 1), label);
+    }
+    await clickButton('이름순 정렬');
+    assert.deepEqual(await names(), ['사진 1', '사진 2', '사진 2', '사진 10']);
+    await clickAt('button[aria-label="사진 1 확대"]');
+    await browser.waitForExpression("document.querySelector('dialog[open] h2')?.textContent === '사진 1'");
+    await clickAt('dialog[open] button[aria-label="닫기"]');
+    const directory = await mkdtemp(path.join(outputDirectory, 'image-name-sort-'));
+    await browser.send('Browser.setDownloadBehavior', { behavior: 'allow', downloadPath: directory });
+    await clickButton('PDF 다운로드');
+    const pdf = await PDFDocument.load(await readFile(await waitForDownload(directory)));
+    assert.deepEqual(pdf.getPages().map(page => page.getWidth()), [13, 12, 14, 11]);
+});
+
 it('auto-scrolls the image list during a held drag from last to first and back', async () => {
     await setViewport(1280, 800);
     await navigate();
