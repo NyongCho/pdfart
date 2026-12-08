@@ -1,6 +1,7 @@
 import { Download, Eye, EyeOff, LockKeyhole, Upload, X } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { abortable } from '../utils/abortable';
+import OutputFilenameInput from './OutputFilenameInput';
 
 const MAX_BYTES = 50 * 1024 * 1024;
 const OPERATION_TIMEOUT_MS = 60_000;
@@ -28,10 +29,11 @@ const ERROR_MESSAGES = {
 };
 
 const formatSize = bytes => `${(bytes / 1024 / 1024).toFixed(2)} MiB`;
-const outputName = name => `${name.replace(/\.pdf$/i, '') || 'document'}-unlocked.pdf`;
+const defaultOutputStem = name => `${name.replace(/\.pdf$/i, '') || 'document'}-unlocked`;
 
 function UnlockPdfPanel() {
   const [file, setFile] = useState(null);
+  const [outputName, setOutputName] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [status, setStatus] = useState('idle');
@@ -69,6 +71,7 @@ function UnlockPdfPanel() {
 
   const handleFiles = selected => {
     if (controllerRef.current) cancelCurrent(false);
+    setOutputName('');
     setFile(null);
     setPassword('');
     setShowPassword(false);
@@ -104,7 +107,7 @@ function UnlockPdfPanel() {
       const remaining = Math.max(1, OPERATION_TIMEOUT_MS - (performance.now() - startedAt));
       const output = await unlockPdf(file, password, { signal: controller.signal, timeoutMs: remaining });
       if (job !== jobRef.current || controller.signal.aborted) return;
-      downloadPdf(output, outputName(file.name));
+      downloadPdf(output, `${defaultOutputStem(file.name)}.pdf`, { outputName });
       setStatus('success');
     } catch (caught) {
       if (job !== jobRef.current) return;
@@ -180,6 +183,13 @@ function UnlockPdfPanel() {
             <p className="mt-2 text-xs text-slate-500">공백을 포함해 입력 그대로 사용합니다. 자동완성 차단은 브라우저에 대한 힌트입니다.</p>
           </div>
 
+          <OutputFilenameInput
+            value={outputName}
+            onChange={setOutputName}
+            extension="pdf"
+            placeholder={defaultOutputStem(file.name)}
+            disabled={status === 'processing'}
+          />
           {status === 'processing' ? (
             <button type="button" onClick={() => cancelCurrent(true)} className="w-full py-4 bg-slate-700 text-white rounded-2xl font-bold flex items-center justify-center gap-2">
               <X size={20} /> 취소

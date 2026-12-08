@@ -1,12 +1,14 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Download, Eye, Scissors, Upload, X } from 'lucide-react';
 import PdfPreviewList from './PdfPreviewList';
+import OutputFilenameInput from './OutputFilenameInput';
 import { parsePageRange } from '../utils/pageRange';
 import { loadPdfRenderer } from '../utils/loadPdfRenderer';
 
 export default function SplitPdfWorkspace({ file, onFileChange }) {
   const [rows, setRows] = useState([{ id: 1, range: '' }]);
   const [activeId, setActiveId] = useState(1);
+  const [outputName, setOutputName] = useState('');
   const [preview, setPreview] = useState(null);
   const [previewError, setPreviewError] = useState('');
   const [actionError, setActionError] = useState(null);
@@ -107,7 +109,7 @@ export default function SplitPdfWorkspace({ file, onFileChange }) {
       controller.signal.throwIfAborted();
       const results = await splitPdfGroups(file, rows.map(row => row.range), { signal: controller.signal });
       controller.signal.throwIfAborted();
-      await downloadExtractedPdfs(results, file.name, { signal: controller.signal });
+      await downloadExtractedPdfs(results, file.name, { outputName, signal: controller.signal });
     } catch (error) {
       if (controller.signal.aborted) return;
       const row = rows[error.groupIndex];
@@ -183,6 +185,12 @@ export default function SplitPdfWorkspace({ file, onFileChange }) {
               </div>
             ))}
             <button type="button" onClick={addRow} className="w-full py-2 rounded-xl bg-white border border-purple-300 font-semibold text-purple-800 hover:bg-purple-100">+ 파일 추가</button>
+            <OutputFilenameInput
+              value={outputName}
+              onChange={setOutputName}
+              extension={rows.length === 1 ? 'pdf' : 'zip'}
+              placeholder={rows.length === 1 ? 'extracted-저장시각' : `${file.name.replace(/\.pdf$/i, '')}-추출`}
+            />
             <button type="button" onClick={extract} disabled={isProcessing} className="w-full py-4 px-2 bg-purple-600 hover:bg-purple-700 disabled:opacity-60 text-white rounded-2xl font-bold text-lg shadow-lg transition-all flex items-center justify-center gap-2">
               {isProcessing ? '처리 중...' : <><Download size={22} />{rows.length === 1 ? '추출 다운로드' : `PDF ${rows.length}개 추출 (ZIP)`}</>}
             </button>

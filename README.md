@@ -52,7 +52,13 @@
   [the engine/security record](./docs/pdf-unlock-security.md); this is not a
   universal browser guarantee.
 
-### 5. 🚀 Modern Web Tech
+### 5. Images to PDF
+
+Add JPEG, PNG, or WebP images. Drag the thumbnails or use the move buttons to set their order. Each image becomes one page in a single PDF.
+
+All four tabs let you choose a download filename. Leave it empty to use the default. For a multi-file extraction, entering `meeting` creates `meeting.zip` containing `meeting-01.pdf`, `meeting-02.pdf`, and so on.
+
+### 6. 🚀 Modern Web Tech
 - **Fast:** Instant reaction speed based on React + Vite.
 - **Clean UI:** Modern and intuitive design using Tailwind CSS.
 

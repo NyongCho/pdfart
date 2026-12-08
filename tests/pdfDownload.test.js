@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { Buffer } from 'node:buffer';
 import { describe, it } from 'node:test';
 
 import { downloadExtractedPdfs, downloadPdf } from '../src/utils/pdfDownload.js';
@@ -84,6 +85,51 @@ describe('downloadExtractedPdfs', () => {
         assert.deepEqual(new Uint8Array(await blobs[0].arrayBuffer()), Uint8Array.of(1, 2));
         assert.ok(links[0].removed);
         assert.deepEqual(revoked, ['blob:extract']);
+    });
+
+    it('uses the requested stem for a single PDF and removes repeated extensions', async () => {
+        const { links, options } = captureDownload();
+        await downloadExtractedPdfs([Uint8Array.of(1)], '원본.pdf', {
+            ...options, outputName: '  정리.최종.PDF.ZiP  ',
+        });
+        assert.equal(links[0].download, '정리.최종.pdf');
+    });
+
+    it('keeps direct PDF downloads flat and usable on Windows', () => {
+        for (const [input, expected] of [
+            ['../폴더\\결과:요약?.PDF', '결과_요약_.pdf'],
+            ['CON.최종.pdf', '_CON.최종.pdf'],
+            ['   ', 'default.pdf'],
+            ['..', 'default.pdf'],
+        ]) {
+            const { links, options } = captureDownload();
+            downloadPdf(Uint8Array.of(1), 'default.pdf', { ...options, outputName: input });
+            assert.equal(links[0].download, expected);
+        }
+    });
+
+    it('uses one custom stem for both the ZIP and its numbered PDFs', async () => {
+        const { links, blobs, options } = captureDownload();
+        await downloadExtractedPdfs([Uint8Array.of(3), Uint8Array.of(5)], '원본.pdf', {
+            ...options, outputName: '../검토본.PDF',
+        });
+        assert.equal(links[0].download, '검토본.zip');
+        const { unzipSync } = await import('fflate');
+        const files = unzipSync(new Uint8Array(await blobs[0].arrayBuffer()));
+        assert.deepEqual(Object.keys(files), ['검토본-01.pdf', '검토본-02.pdf']);
+    });
+
+    it('fits long Unicode names and their numbering into filesystem name limits', async () => {
+        const { links, blobs, options } = captureDownload();
+        await downloadExtractedPdfs([Uint8Array.of(3), Uint8Array.of(5)], '원본.pdf', {
+            ...options, outputName: '한'.repeat(200),
+        });
+        assert.match(links[0].download, /^한+\.zip$/);
+        const { unzipSync } = await import('fflate');
+        const files = unzipSync(new Uint8Array(await blobs[0].arrayBuffer()));
+        const stem = links[0].download.slice(0, -4);
+        assert.deepEqual(Object.keys(files), [`${stem}-01.pdf`, `${stem}-02.pdf`]);
+        assert.ok(Object.keys(files).every(name => Buffer.byteLength(name) <= 255));
     });
 
     it('stores numbered results in order in one ZIP and cleans up its link', async () => {

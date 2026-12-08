@@ -1,13 +1,16 @@
 import React, { useState, useRef, useEffect } from 'react';
-import { Upload, FileText, X, Download, ShieldCheck, Layers, Scissors, GripVertical, Eye, LockKeyhole } from 'lucide-react';
+import { Upload, Images, X, Download, ShieldCheck, Layers, Scissors, GripVertical, Eye, LockKeyhole } from 'lucide-react';
 import { Github, Coffee, Heart } from 'lucide-react';
 import SplitPdfWorkspace from './components/SplitPdfWorkspace';
+import ImagePdfWorkspace from './components/ImagePdfWorkspace';
+import OutputFilenameInput from './components/OutputFilenameInput';
 import { loadPdfRenderer } from './utils/loadPdfRenderer';
 import UnlockPdfPanel from './components/UnlockPdfPanel';
 
 function App() {
   const [mode, setMode] = useState('merge');
   const [files, setFiles] = useState([]);
+  const [mergeName, setMergeName] = useState('');
   const [splitSource, setSplitSource] = useState({ id: 0, file: null });
   const [isProcessing, setIsProcessing] = useState(false);
 
@@ -95,7 +98,7 @@ function App() {
     try {
       const { mergePdfs, downloadPdf } = await import('./utils/pdfManager');
       const result = await mergePdfs(files);
-      downloadPdf(result, `merged-${Date.now()}.pdf`);
+      downloadPdf(result, `merged-${Date.now()}.pdf`, { outputName: mergeName });
     } catch (e) {
       setActionError(`PDF 병합에 실패했습니다: ${e.message}`);
     } finally {
@@ -116,8 +119,8 @@ function App() {
         </header>
 
         {/* 탭 메뉴 */}
-        <div className="flex max-w-2xl mx-auto mb-8 bg-white p-2 rounded-2xl shadow-xs border border-slate-200">
-          <button onClick={() => { setMode('merge'); setFiles([]); setActionError(''); }} className={`flex-1 py-3 rounded-xl font-bold text-lg flex items-center justify-center gap-2 transition-all ${mode === 'merge' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-500 hover:bg-slate-50'}`}>
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-1 max-w-3xl mx-auto mb-8 bg-white p-2 rounded-2xl shadow-xs border border-slate-200">
+          <button onClick={() => { setMode('merge'); setFiles([]); setMergeName(''); setActionError(''); }} className={`flex-1 py-3 rounded-xl font-bold text-lg flex items-center justify-center gap-2 transition-all ${mode === 'merge' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-500 hover:bg-slate-50'}`}>
             <Layers size={20} /> 병합 (Merge)
           </button>
           <button onClick={() => { setMode('split'); selectSplitSource(null); setActionError(''); }} className={`flex-1 py-3 rounded-xl font-bold text-lg flex items-center justify-center gap-2 transition-all ${mode === 'split' ? 'bg-purple-600 text-white shadow-md' : 'text-slate-500 hover:bg-slate-50'}`}>
@@ -126,6 +129,9 @@ function App() {
           <button onClick={() => { setMode('unlock'); setActionError(''); }} className={`flex-1 py-3 rounded-xl font-bold text-sm sm:text-lg flex items-center justify-center gap-2 transition-all ${mode === 'unlock' ? 'bg-emerald-700 text-white shadow-md' : 'text-slate-500 hover:bg-slate-50'}`}>
             <LockKeyhole size={20} /> 비밀번호 해제
           </button>
+          <button onClick={() => { setMode('images'); setActionError(''); }} className={`py-3 rounded-xl font-bold text-base sm:text-lg flex items-center justify-center gap-2 transition-all ${mode === 'images' ? 'bg-amber-700 text-white shadow-md' : 'text-slate-500 hover:bg-slate-50'}`}>
+            <Images size={20} /> 이미지 → PDF
+          </button>
         </div>
 
         {/* 메인 레이아웃 (좌: 컨트롤, 우: 미리보기) */}
@@ -133,6 +139,8 @@ function App() {
 
           {mode === 'split' ? (
             <SplitPdfWorkspace key={splitSource.id} file={splitSource.file} onFileChange={selectSplitSource} />
+          ) : mode === 'images' ? (
+            <ImagePdfWorkspace />
           ) : (
             <>
               {/* --- [왼쪽] 작업 영역 --- */}
@@ -160,9 +168,12 @@ function App() {
                     </div>
 
                     {files.length > 0 && (
-                      <button onClick={executeMerge} disabled={isProcessing} className="w-full py-5 bg-blue-600 hover:bg-blue-700 text-white rounded-2xl font-bold text-xl shadow-lg transition-all flex items-center justify-center gap-2">
-                        {isProcessing ? '처리 중...' : <><Download size={24} /> 병합 다운로드</>}
-                      </button>
+                      <>
+                        <OutputFilenameInput value={mergeName} onChange={setMergeName} extension="pdf" placeholder="기본 이름 사용" disabled={isProcessing} />
+                        <button onClick={executeMerge} disabled={isProcessing} className="w-full py-5 bg-blue-600 hover:bg-blue-700 text-white rounded-2xl font-bold text-xl shadow-lg transition-all flex items-center justify-center gap-2">
+                          {isProcessing ? '처리 중...' : <><Download size={24} /> 병합 다운로드</>}
+                        </button>
+                      </>
                     )}
                   </div>
                 ) : <UnlockPdfPanel />}
