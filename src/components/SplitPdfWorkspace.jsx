@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { Download, Eye, Scissors, Upload, X } from 'lucide-react';
 import PdfPreviewList from './PdfPreviewList';
 import { parsePageRange } from '../utils/pageRange';
+import { loadPdfRenderer } from '../utils/loadPdfRenderer';
 
 export default function SplitPdfWorkspace({ file, onFileChange }) {
   const [rows, setRows] = useState([{ id: 1, range: '' }]);
@@ -21,7 +22,7 @@ export default function SplitPdfWorkspace({ file, onFileChange }) {
     const controller = new AbortController();
     async function loadPreview() {
       try {
-        const { openPdfPreview } = await import('../utils/pdfRenderer');
+        const { openPdfPreview } = await loadPdfRenderer(controller.signal);
         if (controller.signal.aborted) return;
         const result = await openPdfPreview(file, controller.signal);
         if (!controller.signal.aborted) setPreview(result);
