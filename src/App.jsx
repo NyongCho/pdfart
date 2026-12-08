@@ -25,7 +25,7 @@ function App() {
 
   // --- 미리보기 생성 효과 (Effect) ---
   useEffect(() => {
-    let ignore = false;
+    const controller = new AbortController();
 
     const generatePreviews = async () => {
       if (mode !== 'merge' || files.length === 0) {
@@ -40,20 +40,19 @@ function App() {
       setPreviews([]);
 
       try {
-        const { renderPdfPages } = await import('./utils/pdfRenderer');
+        const { renderPdfCover } = await import('./utils/pdfRenderer');
         const newPreviews = await Promise.all(files.map(async (file) => {
-          const result = await renderPdfPages(file);
-          return { name: file.name, img: result.images[0]?.imgUrl };
+          return { name: file.name, img: await renderPdfCover(file, controller.signal) };
         }));
-        if (!ignore) setPreviews(newPreviews);
+        if (!controller.signal.aborted) setPreviews(newPreviews);
       } catch (error) {
-        if (!ignore) setPreviewError(`미리보기를 불러오지 못했습니다: ${error.message}`);
+        if (!controller.signal.aborted) setPreviewError(`미리보기를 불러오지 못했습니다: ${error.message}`);
       } finally {
-        if (!ignore) setIsPreviewLoading(false);
+        if (!controller.signal.aborted) setIsPreviewLoading(false);
       }
     };
     generatePreviews();
-    return () => { ignore = true; };
+    return () => controller.abort();
   }, [files, mode]);
 
   // --- 핸들러 ---
