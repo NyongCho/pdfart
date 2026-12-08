@@ -57,6 +57,9 @@ it('keeps all PDF engines and the unlock worker out of the production entry grap
         Object.values(manifest).some(chunk => !initialFiles.includes(chunk.file) && /pdfRenderer/.test(chunk.name ?? chunk.src ?? '')),
         'pdfjs-dist must be reachable only through a deferred pdfRenderer chunk',
     );
+    const zipEngine = Object.values(manifest).find(chunk => chunk.src?.includes('node_modules/fflate/'));
+    assert.ok(zipEngine?.isDynamicEntry, 'the ZIP writer must have its own deferred entry');
+    assert.ok(!initialFiles.includes(zipEngine.file), 'opening the app must not load the ZIP writer');
     assert.ok(
         Object.values(manifest).some(chunk => !initialFiles.includes(chunk.file) && /pdfUnlocker/.test(chunk.name ?? chunk.src ?? '')),
         'qpdf must be reachable only through a deferred pdfUnlocker chunk',

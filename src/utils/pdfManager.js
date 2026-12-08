@@ -1,4 +1,5 @@
 import { PDFDocument } from 'pdf-lib';
+import { parsePageRange } from './pageRange.js';
 export { downloadPdf } from './pdfDownload.js';
 
 // PDF 병합 함수
@@ -15,41 +16,36 @@ export const mergePdfs = async (files) => {
     return await mergedPdf.save();
 };
 
-// PDF 분할 함수
-export const splitPdf = async (file, pageRangeString) => {
+export const splitPdfGroups = async (file, ranges, { signal } = {}) => {
+    signal?.throwIfAborted();
     const arrayBuffer = await file.arrayBuffer();
+    signal?.throwIfAborted();
     const srcPdf = await PDFDocument.load(arrayBuffer);
-    const newPdf = await PDFDocument.create();
+    signal?.throwIfAborted();
     const totalPages = srcPdf.getPageCount();
-
-    const pageIndices = parsePageRange(pageRangeString, totalPages);
-
-    if (pageIndices.length === 0) throw new Error("유효한 페이지 번호가 없습니다.");
-
-    const copiedPages = await newPdf.copyPages(srcPdf, pageIndices);
-    copiedPages.forEach((page) => newPdf.addPage(page));
-
-    return await newPdf.save();
-};
-
-// 페이지 범위 파싱 헬퍼 함수
-const parsePageRange = (rangeStr, maxPages) => {
-    const pages = new Set();
-    const parts = rangeStr.split(',').map(s => s.trim());
-
-    parts.forEach(part => {
-        if (!/^\d+(?:\s*-\s*\d+)?$/.test(part)) return;
-
-        if (part.includes('-')) {
-            const [start, end] = part.split('-').map(Number);
-            if (Number.isSafeInteger(start) && Number.isSafeInteger(end)) {
-                for (let i = Math.max(1, start); i <= Math.min(end, maxPages); i++) pages.add(i - 1);
-            }
-        } else {
-            const num = Number(part);
-            if (Number.isSafeInteger(num)) pages.add(num - 1);
+    const groups = ranges.map((range, groupIndex) => {
+        const indices = parsePageRange(range, totalPages);
+        if (indices.length === 0) {
+            const error = new Error('유효한 페이지 번호가 없습니다.');
+            error.groupIndex = groupIndex;
+            throw error;
         }
+        return indices;
     });
 
-    return Array.from(pages).filter(p => p >= 0 && p < maxPages).sort((a, b) => a - b);
+    const results = [];
+    for (const indices of groups) {
+        const output = await PDFDocument.create();
+        const pages = await output.copyPages(srcPdf, indices);
+        signal?.throwIfAborted();
+        pages.forEach(page => output.addPage(page));
+        results.push(await output.save());
+        signal?.throwIfAborted();
+    }
+    return results;
+};
+
+export const splitPdf = async (file, range) => {
+    const [result] = await splitPdfGroups(file, [range]);
+    return result;
 };

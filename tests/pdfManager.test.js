@@ -4,7 +4,7 @@ import { once } from 'node:events';
 import { describe, it } from 'node:test';
 import { Worker } from 'node:worker_threads';
 import { PDFDocument } from 'pdf-lib';
-import { mergePdfs, splitPdf } from '../src/utils/pdfManager.js';
+import { mergePdfs, splitPdf, splitPdfGroups } from '../src/utils/pdfManager.js';
 
 // Distinct page widths identify the source pages after a real PDF round trip.
 const createPdfFile = async (widths) => {
@@ -17,6 +17,50 @@ const readPageWidths = async (bytes) => {
     const pdf = await PDFDocument.load(bytes);
     return pdf.getPages().map(page => page.getWidth());
 };
+
+describe('splitPdfGroups', () => {
+    it('stops generating the remaining files when a batch is cancelled', async (t) => {
+        const file = await createPdfFile([101, 102]);
+        const controller = new AbortController();
+        const originalSave = PDFDocument.prototype.save;
+        const save = t.mock.method(PDFDocument.prototype, 'save', async function (...args) {
+            const bytes = await originalSave.apply(this, args);
+            controller.abort();
+            return bytes;
+        });
+        await assert.rejects(splitPdfGroups(file, ['1', '2'], { signal: controller.signal }), { name: 'AbortError' });
+        assert.equal(save.mock.callCount(), 1);
+    });
+
+    it('reads the source once and returns each group in row order, including shared pages', async () => {
+        const file = await createPdfFile(Array.from({ length: 100 }, (_, index) => index + 1));
+        let reads = 0;
+        const source = {
+            arrayBuffer() {
+                reads++;
+                return file.arrayBuffer();
+            },
+        };
+        const results = await splitPdfGroups(source, ['1-3, 5-10', '1-3, 11-13']);
+
+        assert.equal(reads, 1);
+        assert.ok(results.every(result => result instanceof Uint8Array));
+        assert.deepEqual(await Promise.all(results.map(readPageWidths)), [
+            [1, 2, 3, 5, 6, 7, 8, 9, 10],
+            [1, 2, 3, 11, 12, 13],
+        ]);
+    });
+
+    for (const range of ['', '0, 5, invalid']) {
+        it(`identifies the first invalid row for range ${JSON.stringify(range)}`, async () => {
+            const file = await createPdfFile([101, 102]);
+            await assert.rejects(
+                splitPdfGroups(file, ['1', range, '']),
+                { groupIndex: 1, message: /유효한 페이지 번호가 없습니다/ },
+            );
+        });
+    }
+});
 
 describe('mergePdfs', () => {
     it('preserves every page in file and page order', async () => {

@@ -34,9 +34,10 @@
 - **Live Preview:** Instantly check file covers in the right panel.
 
 ### 3. ✂️ Split Pages
-- **Select Pages:** Extract specific pages and save them as a new PDF.
-- **Click-to-Add:** Click page images in the preview to automatically add page numbers.
-- **Range Support:** Supports flexible inputs like `1, 3, 5-10`.
+
+- Each row creates one PDF. Type a range such as `1-3, 5-10`, or click a preview page to add it to the row you are editing.
+- Add a row with the add-file button or type `|`. Pasting `1-3, 5-10 | 1-3, 11-13` creates a nine-page PDF and a six-page PDF. Both include pages 1–3.
+- Download one result as a PDF or multiple results as a single ZIP containing PDFs numbered in row order. The preview shows the first 20 pages. You can select later pages by typing their numbers.
 
 ### 4. 🔓 Remove a known PDF password
 - Select one encrypted PDF, enter the known opening password, and download an

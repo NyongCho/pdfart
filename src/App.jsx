@@ -1,18 +1,17 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { Upload, FileText, X, Download, ShieldCheck, Layers, Scissors, GripVertical, Eye, LockKeyhole } from 'lucide-react';
 import { Github, Coffee, Heart } from 'lucide-react';
+import SplitPdfWorkspace from './components/SplitPdfWorkspace';
 import UnlockPdfPanel from './components/UnlockPdfPanel';
 
 function App() {
   const [mode, setMode] = useState('merge');
   const [files, setFiles] = useState([]);
-  const [splitFile, setSplitFile] = useState(null);
-  const [pageRange, setPageRange] = useState('');
+  const [splitSource, setSplitSource] = useState({ id: 0, file: null });
   const [isProcessing, setIsProcessing] = useState(false);
 
   // 미리보기 데이터 상태
   const [previews, setPreviews] = useState([]);
-  const [activePreview, setActivePreview] = useState(null); // Split 모드용
   const [isPreviewLoading, setIsPreviewLoading] = useState(false);
   const [previewError, setPreviewError] = useState('');
   const [actionError, setActionError] = useState('');
@@ -29,17 +28,8 @@ function App() {
     let ignore = false;
 
     const generatePreviews = async () => {
-      if (mode === 'unlock') {
+      if (mode !== 'merge' || files.length === 0) {
         setPreviews([]);
-        setActivePreview(null);
-        setPreviewError('');
-        setIsPreviewLoading(false);
-        return;
-      }
-      const previewFiles = mode === 'merge' ? files : splitFile ? [splitFile] : [];
-      if (previewFiles.length === 0) {
-        setPreviews([]);
-        setActivePreview(null);
         setPreviewError('');
         setIsPreviewLoading(false);
         return;
@@ -47,23 +37,15 @@ function App() {
 
       setPreviewError('');
       setIsPreviewLoading(true);
-      if (mode === 'merge') setPreviews([]);
-      else setActivePreview(null);
+      setPreviews([]);
 
       try {
         const { renderPdfPages } = await import('./utils/pdfRenderer');
-        if (mode === 'merge') {
-          // 병합 모드: 각 파일의 첫 페이지만 표지처럼 미리보기
-          const newPreviews = await Promise.all(files.map(async (file) => {
-            const result = await renderPdfPages(file);
-            return { name: file.name, img: result.images[0]?.imgUrl };
-          }));
-          if (!ignore) setPreviews(newPreviews);
-        } else {
-          // 분할 모드: 선택된 파일의 전체 페이지 미리보기
-          const result = await renderPdfPages(splitFile);
-          if (!ignore) setActivePreview(result);
-        }
+        const newPreviews = await Promise.all(files.map(async (file) => {
+          const result = await renderPdfPages(file);
+          return { name: file.name, img: result.images[0]?.imgUrl };
+        }));
+        if (!ignore) setPreviews(newPreviews);
       } catch (error) {
         if (!ignore) setPreviewError(`미리보기를 불러오지 못했습니다: ${error.message}`);
       } finally {
@@ -72,7 +54,7 @@ function App() {
     };
     generatePreviews();
     return () => { ignore = true; };
-  }, [files, splitFile, mode]);
+  }, [files, mode]);
 
   // --- 핸들러 ---
   const handleDragOver = (e) => { e.preventDefault(); setIsDragging(true); };
@@ -83,8 +65,7 @@ function App() {
     const droppedFiles = Array.from(e.dataTransfer.files).filter(f => f.type === 'application/pdf');
     if (droppedFiles.length === 0) return alert("PDF 파일만 지원합니다.");
     setActionError('');
-    if (mode === 'merge') setFiles(prev => [...prev, ...droppedFiles]);
-    else setSplitFile(droppedFiles[0]);
+    setFiles(prev => [...prev, ...droppedFiles]);
   };
 
   const handleSortStart = (e, index) => { dragItem.current = index; };
@@ -103,9 +84,8 @@ function App() {
     setActionError('');
     setFiles([...files, ...Array.from(e.target.files)]);
   };
-  const handleSplitUpload = (e) => {
-    setActionError('');
-    setSplitFile(e.target.files[0]);
+  const selectSplitSource = (file) => {
+    setSplitSource(previous => ({ id: previous.id + 1, file }));
   };
 
   const executeMerge = async () => {
@@ -118,21 +98,6 @@ function App() {
       downloadPdf(result, `merged-${Date.now()}.pdf`);
     } catch (e) {
       setActionError(`PDF 병합에 실패했습니다: ${e.message}`);
-    } finally {
-      setIsProcessing(false);
-    }
-  };
-
-  const executeSplit = async () => {
-    if (!splitFile || !pageRange) return alert("파일과 페이지 범위를 입력하세요.");
-    setIsProcessing(true);
-    setActionError('');
-    try {
-      const { splitPdf, downloadPdf } = await import('./utils/pdfManager');
-      const result = await splitPdf(splitFile, pageRange);
-      downloadPdf(result, `extracted-${Date.now()}.pdf`);
-    } catch (e) {
-      setActionError(`PDF 추출에 실패했습니다: ${e.message}`);
     } finally {
       setIsProcessing(false);
     }
@@ -155,7 +120,7 @@ function App() {
           <button onClick={() => { setMode('merge'); setFiles([]); setActionError(''); }} className={`flex-1 py-3 rounded-xl font-bold text-lg flex items-center justify-center gap-2 transition-all ${mode === 'merge' ? 'bg-blue-600 text-white shadow-md' : 'text-slate-500 hover:bg-slate-50'}`}>
             <Layers size={20} /> 병합 (Merge)
           </button>
-          <button onClick={() => { setMode('split'); setSplitFile(null); setActionError(''); }} className={`flex-1 py-3 rounded-xl font-bold text-lg flex items-center justify-center gap-2 transition-all ${mode === 'split' ? 'bg-purple-600 text-white shadow-md' : 'text-slate-500 hover:bg-slate-50'}`}>
+          <button onClick={() => { setMode('split'); selectSplitSource(null); setActionError(''); }} className={`flex-1 py-3 rounded-xl font-bold text-lg flex items-center justify-center gap-2 transition-all ${mode === 'split' ? 'bg-purple-600 text-white shadow-md' : 'text-slate-500 hover:bg-slate-50'}`}>
             <Scissors size={20} /> 추출 (Split)
           </button>
           <button onClick={() => { setMode('unlock'); setActionError(''); }} className={`flex-1 py-3 rounded-xl font-bold text-sm sm:text-lg flex items-center justify-center gap-2 transition-all ${mode === 'unlock' ? 'bg-emerald-700 text-white shadow-md' : 'text-slate-500 hover:bg-slate-50'}`}>
@@ -166,141 +131,96 @@ function App() {
         {/* 메인 레이아웃 (좌: 컨트롤, 우: 미리보기) */}
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 items-start">
 
-          {/* --- [왼쪽] 작업 영역 --- */}
-          <div className="bg-white p-6 md:p-8 rounded-3xl shadow-lg border border-slate-200 min-h-[500px]">
-            {mode === 'merge' ? (
-              <div className="space-y-6">
-                {/* Upload Zone */}
-                <div className={`border-4 border-dashed rounded-3xl p-8 text-center transition-all cursor-pointer relative group ${isDragging ? 'border-blue-500 bg-blue-50' : 'border-slate-300 hover:border-blue-400 hover:bg-slate-50'}`} onDragOver={handleDragOver} onDragLeave={handleDragLeave} onDrop={handleDrop}>
-                  <input type="file" multiple accept=".pdf" onChange={handleMergeUpload} className="absolute inset-0 w-full h-full opacity-0 cursor-pointer" />
-                  <Upload className="mx-auto h-12 w-12 text-slate-400 mb-2" />
-                  <p className="font-bold text-slate-700">여기로 PDF 드래그</p>
-                </div>
-
-                {/* File List */}
-                <div className="space-y-2 max-h-[400px] overflow-y-auto pr-2 custom-scrollbar">
-                  {files.map((file, i) => (
-                    <div key={i} draggable onDragStart={(e) => handleSortStart(e, i)} onDragEnter={(e) => handleSortEnter(e, i)} onDragEnd={handleSortEnd} onDragOver={(e) => e.preventDefault()} className="flex items-center bg-slate-50 p-4 rounded-xl border border-slate-200 shadow-xs cursor-grab active:cursor-grabbing hover:shadow-md transition-all">
-                      <div className="mr-3 text-slate-400 cursor-grab"><GripVertical size={20} /></div>
-                      <span className="w-6 h-6 bg-white rounded-full flex items-center justify-center text-xs font-bold text-slate-500 mr-3 border border-gray-200">{i + 1}</span>
-                      <span className="flex-1 truncate font-medium text-slate-700">{file.name}</span>
-                      <button onClick={() => { setActionError(''); setFiles(files.filter((_, idx) => idx !== i)); }} className="p-2 hover:bg-red-100 text-slate-400 hover:text-red-500 rounded-lg"><X size={20} /></button>
+          {mode === 'split' ? (
+            <SplitPdfWorkspace key={splitSource.id} file={splitSource.file} onFileChange={selectSplitSource} />
+          ) : (
+            <>
+              {/* --- [왼쪽] 작업 영역 --- */}
+              <div className="bg-white p-6 md:p-8 rounded-3xl shadow-lg border border-slate-200 min-h-[500px]">
+                {mode === 'merge' ? (
+                  <div className="space-y-6">
+                    {/* Upload Zone */}
+                    <div className={`border-4 border-dashed rounded-3xl p-8 text-center transition-all cursor-pointer relative group ${isDragging ? 'border-blue-500 bg-blue-50' : 'border-slate-300 hover:border-blue-400 hover:bg-slate-50'}`} onDragOver={handleDragOver} onDragLeave={handleDragLeave} onDrop={handleDrop}>
+                      <input type="file" multiple accept=".pdf" onChange={handleMergeUpload} className="absolute inset-0 w-full h-full opacity-0 cursor-pointer" />
+                      <Upload className="mx-auto h-12 w-12 text-slate-400 mb-2" />
+                      <p className="font-bold text-slate-700">여기로 PDF 드래그</p>
                     </div>
-                  ))}
-                  {files.length === 0 && <p className="text-center text-slate-400 py-10">파일이 없습니다.</p>}
-                </div>
 
-                {files.length > 0 && (
-                  <button onClick={executeMerge} disabled={isProcessing} className="w-full py-5 bg-blue-600 hover:bg-blue-700 text-white rounded-2xl font-bold text-xl shadow-lg transition-all flex items-center justify-center gap-2">
-                    {isProcessing ? '처리 중...' : <><Download size={24} /> 병합 다운로드</>}
-                  </button>
-                )}
-              </div>
-            ) : mode === 'split' ? (
-              // Split Mode UI
-              <div className="space-y-6">
-                <div className={`border-4 border-dashed rounded-3xl p-8 text-center transition-all cursor-pointer relative group ${isDragging ? 'border-purple-500 bg-purple-50' : 'border-slate-300 hover:border-purple-400 hover:bg-slate-50'}`} onDragOver={handleDragOver} onDragLeave={handleDragLeave} onDrop={handleDrop}>
-                  <input type="file" accept=".pdf" onChange={handleSplitUpload} className="absolute inset-0 w-full h-full opacity-0 cursor-pointer" />
-                  <Upload className="mx-auto h-12 w-12 text-slate-400 mb-2" />
-                  <p className="font-bold text-slate-700">{splitFile ? splitFile.name : "여기로 PDF 드래그"}</p>
-                </div>
+                    {/* File List */}
+                    <div className="space-y-2 max-h-[400px] overflow-y-auto pr-2 custom-scrollbar">
+                      {files.map((file, i) => (
+                        <div key={i} draggable onDragStart={(e) => handleSortStart(e, i)} onDragEnter={(e) => handleSortEnter(e, i)} onDragEnd={handleSortEnd} onDragOver={(e) => e.preventDefault()} className="flex items-center bg-slate-50 p-4 rounded-xl border border-slate-200 shadow-xs cursor-grab active:cursor-grabbing hover:shadow-md transition-all">
+                          <div className="mr-3 text-slate-400 cursor-grab"><GripVertical size={20} /></div>
+                          <span className="w-6 h-6 bg-white rounded-full flex items-center justify-center text-xs font-bold text-slate-500 mr-3 border border-gray-200">{i + 1}</span>
+                          <span className="flex-1 truncate font-medium text-slate-700">{file.name}</span>
+                          <button onClick={() => { setActionError(''); setFiles(files.filter((_, idx) => idx !== i)); }} className="p-2 hover:bg-red-100 text-slate-400 hover:text-red-500 rounded-lg"><X size={20} /></button>
+                        </div>
+                      ))}
+                      {files.length === 0 && <p className="text-center text-slate-400 py-10">파일이 없습니다.</p>}
+                    </div>
 
-                {splitFile && (
-                  <div className="bg-purple-50 p-6 rounded-2xl border border-purple-100">
-                    <label className="block text-lg font-bold text-slate-800 mb-2">페이지 범위</label>
-                    <input type="text" placeholder="예: 1, 3, 5-10" value={pageRange} onChange={(e) => { setActionError(''); setPageRange(e.target.value); }} className="w-full p-4 text-lg border-2 border-purple-200 rounded-xl focus:border-purple-500 outline-hidden bg-white mb-4 placeholder:text-gray-400" />
-                    <button onClick={executeSplit} disabled={isProcessing} className="w-full py-5 bg-purple-600 hover:bg-purple-700 text-white rounded-2xl font-bold text-xl shadow-lg transition-all flex items-center justify-center gap-2">
-                      {isProcessing ? '처리 중...' : <><Download size={24} /> 추출 다운로드</>}
-                    </button>
+                    {files.length > 0 && (
+                      <button onClick={executeMerge} disabled={isProcessing} className="w-full py-5 bg-blue-600 hover:bg-blue-700 text-white rounded-2xl font-bold text-xl shadow-lg transition-all flex items-center justify-center gap-2">
+                        {isProcessing ? '처리 중...' : <><Download size={24} /> 병합 다운로드</>}
+                      </button>
+                    )}
                   </div>
-                )}
+                ) : <UnlockPdfPanel />}
+                {actionError && <p role="alert" className="mt-4 text-sm font-medium text-red-600">{actionError}</p>}
               </div>
-            ) : <UnlockPdfPanel />}
-            {actionError && <p role="alert" className="mt-4 text-sm font-medium text-red-600">{actionError}</p>}
-          </div>
 
-          {/* --- [오른쪽] 미리보기 영역 (NEW) --- */}
-          <div className="bg-slate-200 p-6 md:p-8 rounded-3xl min-h-[500px] border border-slate-300 flex flex-col">
-            <h2 className="text-xl font-bold text-slate-600 mb-4 flex items-center gap-2">
-              {mode === 'unlock' ? <LockKeyhole className="text-emerald-700" /> : <Eye className="text-slate-500" />}
-              {mode === 'unlock' ? '로컬 암호 해제 안내' : '실시간 미리보기'}
-            </h2>
+              {/* --- [오른쪽] 미리보기 영역 (NEW) --- */}
+              <div className="bg-slate-200 p-6 md:p-8 rounded-3xl min-h-[500px] border border-slate-300 flex flex-col">
+                <h2 className="text-xl font-bold text-slate-600 mb-4 flex items-center gap-2">
+                  {mode === 'unlock' ? <LockKeyhole className="text-emerald-700" /> : <Eye className="text-slate-500" />}
+                  {mode === 'unlock' ? '로컬 암호 해제 안내' : '실시간 미리보기'}
+                </h2>
 
-            <div className="flex-1 overflow-y-auto custom-scrollbar bg-slate-100 rounded-2xl p-4 shadow-inner">
-              {isPreviewLoading && <p className="text-center text-slate-500 mt-20">미리보기 불러오는 중...</p>}
-              {previewError && <p role="alert" className="text-center text-red-600 mt-20">{previewError}</p>}
+                <div className="flex-1 overflow-y-auto custom-scrollbar bg-slate-100 rounded-2xl p-4 shadow-inner">
+                  {isPreviewLoading && <p className="text-center text-slate-500 mt-20">미리보기 불러오는 중...</p>}
+                  {previewError && <p role="alert" className="text-center text-red-600 mt-20">{previewError}</p>}
 
-              {/* Case 1: 병합 모드 미리보기 (표지 나열) */}
-              {mode === 'merge' && !isPreviewLoading && !previewError && (
-                <div className="grid grid-cols-2 gap-4">
-                  {previews.map((preview, i) => (
-                    <div key={i} className="bg-white p-2 rounded-lg shadow-xs group hover:shadow-md transition-all relative">
-                      <div className="absolute top-2 left-2 w-6 h-6 bg-blue-600 text-white rounded-full flex items-center justify-center text-xs font-bold z-10 shadow-md border-white border-2">
-                        {i + 1}
-                      </div>
-                      {preview.img ? (
-                        <img src={preview.img} alt={`Preview ${i}`} className="w-full h-auto rounded border border-slate-200" />
-                      ) : (
-                        <div className="w-full h-32 bg-slate-100 flex items-center justify-center text-xs text-slate-400">Loading...</div>
+                  {/* Case 1: 병합 모드 미리보기 (표지 나열) */}
+                  {mode === 'merge' && !isPreviewLoading && !previewError && (
+                    <div className="grid grid-cols-2 gap-4">
+                      {previews.map((preview, i) => (
+                        <div key={i} className="bg-white p-2 rounded-lg shadow-xs group hover:shadow-md transition-all relative">
+                          <div className="absolute top-2 left-2 w-6 h-6 bg-blue-600 text-white rounded-full flex items-center justify-center text-xs font-bold z-10 shadow-md border-white border-2">
+                            {i + 1}
+                          </div>
+                          {preview.img ? (
+                            <img src={preview.img} alt={`Preview ${i}`} className="w-full h-auto rounded border border-slate-200" />
+                          ) : (
+                            <div className="w-full h-32 bg-slate-100 flex items-center justify-center text-xs text-slate-400">Loading...</div>
+                          )}
+                          <p className="text-xs text-center mt-2 font-medium truncate text-slate-500 px-1">{preview.name}</p>
+                        </div>
+                      ))}
+                      {previews.length === 0 && (
+                        <div className="col-span-2 text-center text-slate-400 mt-20">
+                          <Layers size={48} className="mx-auto mb-2 opacity-20" />
+                          <p>파일을 추가하면 여기에 순서대로 표시됩니다.</p>
+                        </div>
                       )}
-                      <p className="text-xs text-center mt-2 font-medium truncate text-slate-500 px-1">{preview.name}</p>
                     </div>
-                  ))}
-                  {previews.length === 0 && (
-                    <div className="col-span-2 text-center text-slate-400 mt-20">
-                      <Layers size={48} className="mx-auto mb-2 opacity-20" />
-                      <p>파일을 추가하면 여기에 순서대로 표시됩니다.</p>
+                  )}
+
+                  {mode === 'unlock' && (
+                    <div className="h-full flex flex-col items-center justify-center text-center text-slate-500 px-4">
+                      <LockKeyhole size={52} className="mb-4 text-emerald-700" />
+                      <p className="font-bold text-slate-700">비밀번호 해제에서는 미리보기를 제공하지 않습니다.</p>
+                      <p className="mt-3 text-sm">서명된 PDF는 사본 작성 과정에서 전자서명이 무효화될 수 있습니다.</p>
+                      <p className="mt-2 text-sm">50 MiB 이하 파일을 데스크톱 Chrome 검증 범위에서 처리하며, 기기 메모리가 부족하면 실패할 수 있습니다.</p>
                     </div>
                   )}
                 </div>
-              )}
 
-              {/* Case 2: 분할 모드 미리보기 (전체 페이지 나열) */}
-              {mode === 'split' && !isPreviewLoading && !previewError && (
-                <div className="grid grid-cols-3 gap-3">
-                  {activePreview?.images.map((img, i) => (
-                    <div
-                      key={i}
-                      onClick={() => {
-                        // 클릭 시 자동으로 input창에 페이지 추가하는 기능 (UX 센스)
-                        const val = String(img.pageNumber);
-                        setPageRange(prev => prev ? prev + `, ${val}` : val);
-                      }}
-                      className="cursor-pointer group relative"
-                    >
-                      <div className="bg-white p-1 rounded shadow-xs border border-slate-200 group-hover:border-purple-500 group-hover:ring-2 ring-purple-200 transition-all">
-                        <img src={img.imgUrl} alt={`Page ${img.pageNumber}`} className="w-full h-auto rounded" />
-                        <div className="text-center text-xs font-bold text-slate-500 mt-1">P.{img.pageNumber}</div>
-                      </div>
-                      {/* Hover Overlay */}
-                      <div className="absolute inset-0 bg-transparent group-hover:bg-[rgba(147,51,234,0.1)] rounded transition-all flex items-center justify-center">
-                        <span className="opacity-0 group-hover:opacity-100 bg-purple-600 text-white text-[10px] px-2 py-1 rounded-full font-bold shadow-xs">추가 +</span>
-                      </div>
-                    </div>
-                  ))}
-                  {!activePreview && (
-                    <div className="col-span-3 text-center text-slate-400 mt-20">
-                      <Scissors size={48} className="mx-auto mb-2 opacity-20" />
-                      <p>파일을 선택하면 모든 페이지가 표시됩니다.</p>
-                    </div>
-                  )}
+                <div className="mt-4 text-center text-xs text-slate-400">
+                  ⚠️ 보안 알림: 미리보기 이미지는 서버로 전송되지 않고 로컬 메모리에서 생성됩니다.
                 </div>
-              )}
-              {mode === 'unlock' && (
-                <div className="h-full flex flex-col items-center justify-center text-center text-slate-500 px-4">
-                  <LockKeyhole size={52} className="mb-4 text-emerald-700" />
-                  <p className="font-bold text-slate-700">비밀번호 해제에서는 미리보기를 제공하지 않습니다.</p>
-                  <p className="mt-3 text-sm">서명된 PDF는 사본 작성 과정에서 전자서명이 무효화될 수 있습니다.</p>
-                  <p className="mt-2 text-sm">50 MiB 이하 파일을 데스크톱 Chrome 검증 범위에서 처리하며, 기기 메모리가 부족하면 실패할 수 있습니다.</p>
-                </div>
-              )}
-            </div>
-
-            <div className="mt-4 text-center text-xs text-slate-400">
-              ⚠️ 보안 알림: 미리보기 이미지는 서버로 전송되지 않고 로컬 메모리에서 생성됩니다.
-            </div>
-          </div>
-
+              </div>
+            </>
+          )}
         </div>
       </div>
 
