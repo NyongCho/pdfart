@@ -63,6 +63,7 @@ before(async () => {
     url = `http://127.0.0.1:${address.port}/`;
     browser = await launchChrome();
     await browser.send('Page.enable');
+    await browser.send('Page.bringToFront');
     await browser.send('Network.enable');
     await browser.send('Network.setCacheDisabled', { cacheDisabled: true });
 });
@@ -589,16 +590,21 @@ it('downloads one ZIP with the two named PDFs and their requested source pages i
     assert.deepEqual(await sourcePageNumbers(entries['자료-02.pdf']), [1, 2, 3, 11, 12, 13]);
 });
 
-it('counts and extracts all eleven pages beyond the mobile thumbnail limit', async () => {
+it('scrolls to the final preview page on mobile and extracts the selected range', async () => {
     await setViewport(390, 844);
     try {
         await openSplit();
-        await browser.waitForExpression(`document.querySelector('img[alt="Page 20"]')?.complete`, 10000);
-        assert.equal(await browser.evaluate("document.querySelectorAll('img[alt^=Page]').length"), 20);
-        assert.match(await browser.evaluate('document.body.innerText'), /100페이지 중 1[–-]20페이지/);
+        await browser.waitForExpression(`document.querySelector('img[alt="Page 1"]')?.complete`);
+        const viewport = "document.querySelector('[aria-label=\"페이지 미리보기 목록\"]')";
+        assert.ok(await browser.evaluate(`${viewport}?.scrollHeight > ${viewport}?.clientHeight`));
+        const windowOffset = await browser.evaluate('window.scrollY');
+        await browser.evaluate(`${viewport}.scrollTop = ${viewport}.scrollHeight`);
+        await browser.waitForExpression(`document.querySelector('img[alt="Page 100"]')?.complete`);
+        assert.equal(await browser.evaluate('window.scrollY'), windowOffset);
+        assert.equal(await browser.evaluate("Boolean(document.querySelector('img[alt=\"Page 1\"]'))"), false);
         await setTextInput('90-100');
         assert.match(await browser.evaluate('document.body.innerText'), /11페이지/);
-        await assertSelectedThumbnails([]);
+        assert.equal(await browser.evaluate("document.querySelector('img[alt=\"Page 100\"]').closest('button').getAttribute('aria-pressed')"), 'true');
         await clickButton('파일 추가');
         assert.equal(await focusedRange(), 1);
         assert.match(await browser.evaluate('document.body.innerText'), /파일 2 미리보기/);
@@ -613,6 +619,37 @@ it('counts and extracts all eleven pages beyond the mobile thumbnail limit', asy
     } finally {
         await setViewport(1280, 1000);
     }
+});
+
+it('jumps directly across a thousand pages with a bounded thumbnail list and preserves selections', async () => {
+    const pdf = await PDFDocument.create();
+    for (let i = 0; i < 1000; i++) pdf.addPage([200, 300]);
+    const largePath = path.join(outputDirectory, 'thousand.pdf');
+    await writeFile(largePath, await pdf.save());
+    await openSplit(largePath);
+    const jump = async page => {
+        await setInputValue('input[aria-label="이동할 페이지"]', String(page));
+        await clickButton('페이지 이동');
+        await browser.waitForExpression(`document.querySelector('img[alt="Page ${page}"]')?.complete`);
+    };
+    await browser.waitForExpression(`document.querySelector('img[alt="Page 1"]')?.complete`);
+    await browser.evaluate(`(() => {
+        window.thumbnailRenders = 0;
+        const encode = HTMLCanvasElement.prototype.toDataURL;
+        HTMLCanvasElement.prototype.toDataURL = function (...args) {
+            window.thumbnailRenders++;
+            return encode.apply(this, args);
+        };
+    })()`);
+    await jump(1000);
+    assert.ok(await browser.evaluate('window.thumbnailRenders < 60'));
+    assert.ok(await browser.evaluate("document.querySelectorAll('button[aria-pressed]').length < 60"));
+    await browser.evaluate("document.querySelector('button[aria-label=\"1000페이지\"]').click()");
+    assert.deepEqual(await ranges(), ['1000']);
+    await jump(1);
+    assert.equal(await browser.evaluate("Boolean(document.querySelector('button[aria-label=\"1000페이지\"]'))"), false);
+    await jump(1000);
+    assert.equal(await browser.evaluate("document.querySelector('button[aria-label=\"1000페이지\"]').getAttribute('aria-pressed')"), 'true');
 });
 
 it('rejects a wrong password, clears it, then downloads a real unencrypted preserved PDF on retry', async () => {

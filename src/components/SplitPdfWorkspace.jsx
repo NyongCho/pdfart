@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { Check, Download, Eye, Scissors, Upload, X } from 'lucide-react';
+import { Download, Eye, Scissors, Upload, X } from 'lucide-react';
+import PdfPreviewList from './PdfPreviewList';
 import { parsePageRange } from '../utils/pageRange';
 
 export default function SplitPdfWorkspace({ file, onFileChange }) {
@@ -17,19 +18,19 @@ export default function SplitPdfWorkspace({ file, onFileChange }) {
 
   useEffect(() => {
     if (!file) return;
-    let ignore = false;
+    const controller = new AbortController();
     async function loadPreview() {
       try {
-        const { renderPdfPages } = await import('../utils/pdfRenderer');
-        if (ignore) return;
-        const result = await renderPdfPages(file);
-        if (!ignore) setPreview(result);
+        const { openPdfPreview } = await import('../utils/pdfRenderer');
+        if (controller.signal.aborted) return;
+        const result = await openPdfPreview(file, controller.signal);
+        if (!controller.signal.aborted) setPreview(result);
       } catch (error) {
-        if (!ignore) setPreviewError(`미리보기를 불러오지 못했습니다: ${error.message}`);
+        if (!controller.signal.aborted) setPreviewError(`미리보기를 불러오지 못했습니다: ${error.message}`);
       }
     }
     loadPreview();
-    return () => { ignore = true; };
+    return () => controller.abort();
   }, [file]);
 
   useLayoutEffect(() => () => extraction.current?.abort(), []);
@@ -208,26 +209,7 @@ export default function SplitPdfWorkspace({ file, onFileChange }) {
             </div>
           )}
           {preview && (
-            <>
-              {totalPages > preview.images.length && <p className="mb-3 text-sm text-slate-600">전체 {totalPages}페이지 중 1–{preview.images.length}페이지 표시</p>}
-              <div className="grid grid-cols-3 gap-3">
-                {preview.images.map(({ pageNumber, imgUrl }) => {
-                  const selected = selectedPageIndices.has(pageNumber - 1);
-                  return (
-                    <button type="button" key={pageNumber} disabled={isProcessing} aria-label={`${pageNumber}페이지`} aria-pressed={selected} onClick={() => addPage(pageNumber)} className="min-w-0 self-start group relative rounded focus-visible:outline-purple-700">
-                      <span className={`block bg-white p-1 rounded shadow-xs border transition-all ${selected ? 'border-purple-600 ring-2 ring-purple-500' : 'border-slate-200 group-hover:border-purple-500 group-hover:ring-2 ring-purple-200'}`}>
-                        <img src={imgUrl} alt={`Page ${pageNumber}`} className="w-full h-auto rounded" />
-                        <span className="block text-center text-xs font-bold text-slate-500 mt-1">P.{pageNumber}</span>
-                      </span>
-                      {selected && <Check aria-hidden="true" size={18} className="absolute top-1 right-1 rounded-full p-0.5 bg-purple-700 text-white" />}
-                      <span aria-hidden="true" className="absolute inset-0 bg-transparent group-hover:bg-[rgba(147,51,234,0.1)] rounded transition-all flex items-center justify-center">
-                        {!selected && <span className="opacity-0 group-hover:opacity-100 bg-purple-600 text-white text-[10px] px-2 py-1 rounded-full font-bold shadow-xs">추가 +</span>}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
-            </>
+            <PdfPreviewList preview={preview} selectedIndices={selectedPageIndices} onSelect={addPage} disabled={isProcessing} />
           )}
         </div>
         <div className="mt-4 text-center text-xs text-slate-400">⚠️ 보안 알림: 미리보기 이미지는 서버로 전송되지 않고 로컬 메모리에서 생성됩니다.</div>
